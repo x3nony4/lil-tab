@@ -1,0 +1,32 @@
+# Dependencies and build output
+node_modules/
+.output/
+.wxt/
+coverage/
+playwright-report/
+test-results/
+dist/
+*.zip
+stats.html
+stats-*.json
+
+# Local environment and tooling state
+.env
+.env.*
+!.env.example
+web-ext.config.ts
+*.log
+pnpm-debug.log*
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+.DS_Store
+Thumbs.db
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?

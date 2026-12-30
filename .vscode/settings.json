@@ -1,0 +1,15 @@
+{
+  "editor.formatOnSave": false,
+  "prettier.enable": false,
+  "eslint.useFlatConfig": true,
+  "eslint.validate": [
+    "typescript",
+    "vue",
+    "json",
+    "markdown",
+    "yaml"
+  ],
+  "editor.codeActionsOnSave": {
+    "source.fixAll.eslint": "explicit"
+  }
+}
