@@ -1,0 +1,106 @@
+import type { LocalConfig, Theme } from './config'
+
+import type { NewTabMessageKey } from './messages'
+
+import { browser } from 'wxt/browser'
+
+export type { Theme } from './config'
+export type { NewTabMessageKey } from './messages'
+
+export type LocalConfigUpdateResult
+  = | { status: 'blocked', reason: 'invalid' | 'unsupported' }
+    | { status: 'unavailable', operation: 'read' | 'write' }
+    | { status: 'unchanged', config: LocalConfig }
+    | { status: 'written', config: LocalConfig }
+
+export type LocalConfigUpdater = (current: unknown) => LocalConfigUpdateResult
+
+export interface NewTabEnvironment {
+  now: () => Date
+  setInterval: (callback: () => void, delay: number) => () => void
+  getLocale: () => string
+  getMessage: (key: NewTabMessageKey) => string
+  getSystemTheme: () => Theme
+  updateLocalConfig: (update: LocalConfigUpdater) => Promise<LocalConfigUpdateResult>
+  watchLocalConfig: (listener: (current: unknown) => void) => () => void
+  applyTheme: (theme: Theme) => void
+  navigateTo: (url: string) => void
+}
+
+const LOCAL_CONFIG_KEY = 'lil-tab:local-config'
+const LOCAL_CONFIG_LOCK = 'lil-tab:local-config'
+
+export function createBrowserEnvironment(): NewTabEnvironment {
+  return {
+    now: () => new Date(),
+    setInterval: (callback, delay) => {
+      const timer = window.setInterval(callback, delay)
+      return () => window.clearInterval(timer)
+    },
+    getLocale: () => browser.i18n.getUILanguage(),
+    getMessage: key => browser.i18n.getMessage(key),
+    getSystemTheme: () => window.matchMedia('(prefers-color-scheme: dark)').matches
+      ? 'dark'
+      : 'light',
+    updateLocalConfig: async (update) => {
+      const operation = async (): Promise<LocalConfigUpdateResult> => {
+        let stored: Record<string, unknown>
+
+        try {
+          stored = await browser.storage.local.get(LOCAL_CONFIG_KEY)
+        }
+        catch {
+          return {
+            status: 'unavailable',
+            operation: 'read',
+          }
+        }
+
+        const result = update(stored[LOCAL_CONFIG_KEY])
+        if (result.status !== 'written') {
+          return result
+        }
+
+        try {
+          await browser.storage.local.set({ [LOCAL_CONFIG_KEY]: result.config })
+        }
+        catch {
+          return {
+            status: 'unavailable',
+            operation: 'write',
+          }
+        }
+
+        return result
+      }
+
+      if (navigator.locks) {
+        return navigator.locks.request(LOCAL_CONFIG_LOCK, operation)
+      }
+
+      return operation()
+    },
+    watchLocalConfig: (listener) => {
+      const handleChange: Parameters<typeof browser.storage.onChanged.addListener>[0] = (changes, areaName) => {
+        if (areaName !== 'local') {
+          return
+        }
+
+        const change = changes[LOCAL_CONFIG_KEY]
+        if (change) {
+          listener(change.newValue)
+        }
+      }
+
+      browser.storage.onChanged.addListener(handleChange)
+      return () => browser.storage.onChanged.removeListener(handleChange)
+    },
+    applyTheme: (theme) => {
+      document.documentElement.dataset.theme = theme
+      document.documentElement.style.colorScheme = theme
+    },
+    navigateTo: (url) => {
+      window.location.assign(url)
+    },
+  }
+}

@@ -7,6 +7,7 @@ export default defineConfig({
     default_locale: 'zh_CN',
     name: '__MSG_extensionName__',
     description: '__MSG_extensionDescription__',
+    permissions: ['storage'],
   },
   vite: () => ({
     plugins: [

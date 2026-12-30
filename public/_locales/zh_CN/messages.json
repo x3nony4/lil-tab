@@ -7,5 +7,53 @@
   },
   "pageTitle": {
     "message": "微页 - LilTab"
+  },
+  "searchLabel": {
+    "message": "搜索"
+  },
+  "searchPlaceholder": {
+    "message": "搜索网页"
+  },
+  "searchEngineLabel": {
+    "message": "搜索引擎"
+  },
+  "themeToDark": {
+    "message": "切换到深色模式"
+  },
+  "themeToLight": {
+    "message": "切换到浅色模式"
+  },
+  "openSettings": {
+    "message": "打开设置"
+  },
+  "settingsTitle": {
+    "message": "设置"
+  },
+  "closeSettings": {
+    "message": "关闭设置"
+  },
+  "appearanceLabel": {
+    "message": "外观"
+  },
+  "themeLight": {
+    "message": "浅色"
+  },
+  "themeDark": {
+    "message": "深色"
+  },
+  "defaultEngineLabel": {
+    "message": "默认搜索引擎"
+  },
+  "configCorrupt": {
+    "message": "本地配置已损坏，本次会话不会覆盖已有数据。"
+  },
+  "configUnsupported": {
+    "message": "本地配置版本不受支持，本次会话不会覆盖已有数据。"
+  },
+  "configReadFailed": {
+    "message": "本地配置暂时无法读取，本次会话不会覆盖已有数据。"
+  },
+  "configSaveFailed": {
+    "message": "本地配置保存失败，请稍后重试。"
   }
 }
