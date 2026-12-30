@@ -10,6 +10,7 @@ export default {
       [
         'feat',
         'fix',
+        'ui',
         'perf',
         'refactor',
         'docs',
@@ -17,6 +18,7 @@ export default {
         'build',
         'ci',
         'chore',
+        'prototype',
         'revert',
       ],
     ],
