@@ -13,10 +13,13 @@
 |---|---|---|
 | 破坏性变更 | minor | major |
 | `feat` | minor | minor |
+| `ui` | patch | patch |
 | `fix`、`perf`、`revert` | patch | patch |
-| `docs`、`test`、`refactor`、`build`、`ci`、`chore` | 不单独发布 | 不单独发布 |
+| `docs`、`test`、`refactor`、`build`、`ci`、`chore`、`prototype` | 不单独发布 | 不单独发布 |
 
 依赖安全修复使用 `fix(deps)` 并生成 patch；纯开发或工具链更新使用 `build(deps)` 或 `chore(deps)`，不生成发布。
+
+`prototype` 只能用于未转正的临时分支，不能进入 `main`。原型转正后使用最终生产类型，由该最终类型决定版本与 Changelog。
 
 ## CHANGELOG
 
@@ -26,6 +29,7 @@
 |---|---|
 | `feat` | 新增 |
 | `fix` | 修复 |
+| `ui` | 界面 |
 | `perf` | 性能 |
 | `revert` | 回滚 |
 | 带 `!` 或 `BREAKING CHANGE` | 破坏性变更 |

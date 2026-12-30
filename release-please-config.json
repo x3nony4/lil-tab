@@ -19,6 +19,10 @@
           "section": "修复"
         },
         {
+          "type": "ui",
+          "section": "界面"
+        },
+        {
           "type": "perf",
           "section": "性能"
         },
@@ -54,6 +58,11 @@
         {
           "type": "chore",
           "section": "杂项",
+          "hidden": true
+        },
+        {
+          "type": "prototype",
+          "section": "原型",
           "hidden": true
         }
       ]
