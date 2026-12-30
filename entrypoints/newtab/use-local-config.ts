@@ -36,6 +36,7 @@ import {
 } from './dock-mutations'
 import {
   arePortableConfigsEqual,
+  createLocalSyncBaseline,
   createPortableConfig,
 } from './portable-config'
 import {
@@ -64,6 +65,15 @@ export type DockItemMutationResult
     | { status: 'saved', itemId?: string }
     | { status: 'unavailable' }
 
+export type WebDavConfigUpdateOutcome
+  = 'blocked' | 'unavailable' | 'unchanged' | 'written'
+
+interface PersistConfigUpdateOptions {
+  portableChange?: boolean
+  preferredSelection?: SearchEngineId
+  previousSelection?: SearchEngineId
+}
+
 type ConfigFailureReason = 'invalid' | 'unsupported'
 
 export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Theme) {
@@ -79,6 +89,7 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
   let lastConfig: LocalConfig | undefined
   let stopWatching: (() => void) | undefined
   let externalChangeRevision = 0
+  const portableConfigSavedListeners = new Set<() => void>()
 
   const configIssue = computed<ConfigIssue | undefined>(() => {
     return configStatus.value === 'loading'
@@ -189,7 +200,11 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
           defaultEngine: nextEngine,
         },
       }
-    }, nextEngine, previousSelection)
+    }, {
+      portableChange: true,
+      preferredSelection: nextEngine,
+      previousSelection,
+    })
   }
 
   function changeDockEnabled(enabled: boolean) {
@@ -219,6 +234,8 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
           ],
         },
       }
+    }, {
+      portableChange: true,
     })
   }
 
@@ -248,6 +265,8 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
             : engine),
         },
       }
+    }, {
+      portableChange: true,
     })
   }
 
@@ -272,6 +291,8 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
           customEngines: remainingEngines,
         },
       }
+    }, {
+      portableChange: true,
     })
   }
 
@@ -344,12 +365,17 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
   ): Promise<DockItemMutationResult> {
     const revision = beginConfigMutation()
     let limitReached = false
+    let portableSaved = false
     const result = await requestUpdate((current) => {
       const outcome = updateDockItems(current, updateItems)
       limitReached = outcome.limitReached
+      portableSaved = outcome.result.status === 'written'
       return outcome.result
     })
     finishUpdate(result, undefined, undefined, revision)
+    if (result.status === 'written' && portableSaved) {
+      notifyPortableConfigSaved()
+    }
 
     if (limitReached) {
       return { status: 'limit' }
@@ -405,29 +431,52 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
       limitReached: false,
       result: {
         status: 'written',
-        config: {
+        config: markPortableConfigDirty({
           ...base,
           dock: {
             ...base.dock,
             items,
           },
-        },
+        }),
       },
     }
   }
 
   function persistConfigUpdate(
     update: (config: LocalConfig) => LocalConfig | undefined,
-    preferredSelection?: SearchEngineId,
-    previousSelection?: SearchEngineId,
+    options: PersistConfigUpdateOptions = {},
   ): boolean {
     if (!canEditConfig.value) {
       return false
     }
 
+    const {
+      portableChange = false,
+      preferredSelection,
+      previousSelection,
+    } = options
     const revision = beginConfigMutation()
-    void requestUpdate(current => mergeUpdate(current, update))
-      .then(result => finishUpdate(result, preferredSelection, previousSelection, revision))
+    let portableChanged = false
+    void requestUpdate(current => mergeUpdate(current, (config) => {
+      const next = update(config)
+      if (
+        !next
+        || !portableChange
+        || arePortableConfigsEqual(
+          toPortableConfig(config),
+          toPortableConfig(next),
+        )
+      ) {
+        return next
+      }
+      portableChanged = true
+      return markPortableConfigDirty(next)
+    })).then((result) => {
+      finishUpdate(result, preferredSelection, previousSelection, revision)
+      if (result.status === 'written' && portableChanged) {
+        notifyPortableConfigSaved()
+      }
+    })
     return true
   }
 
@@ -444,6 +493,7 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
     baseline: LocalSyncBaseline,
     portable?: PortableConfig,
     expectedPortable?: PortableConfig,
+    uploadedPortable?: PortableConfig,
   ): Promise<WebDavConnectionSaveResult> {
     let conflict = false
     const saved = await persistConfigUpdateAndWait((config) => {
@@ -481,10 +531,16 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
             password: connection.password,
             enabled: connection.enabled,
           },
-          baseline: {
+          baseline: createLocalSyncBaseline({
             etag: baseline.etag,
             checkedAt: baseline.checkedAt,
-          },
+            dirty: uploadedPortable
+              ? !arePortableConfigsEqual(
+                  toPortableConfig(config),
+                  uploadedPortable,
+                )
+              : false,
+          }),
         },
       }
     })
@@ -537,14 +593,48 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
   async function persistConfigUpdateAndWait(
     update: (config: LocalConfig) => LocalConfig | undefined,
   ): Promise<boolean> {
+    const result = await runConfigUpdateAndWait(update)
+    return result.status === 'written'
+  }
+
+  async function runConfigUpdateAndWait(
+    update: (config: LocalConfig) => LocalConfig | undefined,
+  ): Promise<LocalConfigUpdateResult> {
     if (!canEditConfig.value) {
-      return false
+      return {
+        status: 'unavailable',
+        operation: 'write',
+      }
     }
 
     const revision = beginConfigMutation()
     const result = await requestUpdate(current => mergeUpdate(current, update))
     finishUpdate(result, undefined, undefined, revision)
-    return result.status === 'written'
+    return result
+  }
+
+  async function updateWebDavConfig(
+    update: (config: LocalConfig) => LocalConfig | undefined,
+  ): Promise<WebDavConfigUpdateOutcome> {
+    const result = await runConfigUpdateAndWait(update)
+    return result.status
+  }
+
+  function readLatestConfig() {
+    return environment.readLocalConfigSnapshot()
+  }
+
+  function subscribePortableConfigSaved(listener: () => void): () => void {
+    portableConfigSavedListeners.add(listener)
+    return () => {
+      portableConfigSavedListeners.delete(listener)
+    }
+  }
+
+  function notifyPortableConfigSaved() {
+    for (const listener of portableConfigSavedListeners) {
+      listener()
+    }
   }
 
   function beginConfigMutation(): number {
@@ -699,16 +789,39 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
     dockEnabled,
     dockItems,
     hasLocalPortableConfig,
+    readLatestConfig,
     reorderDockItem,
     saveWebDavConnection,
     selectedEngine,
     setWebDavEnabled,
+    subscribePortableConfigSaved,
     sync,
     theme,
     toggleTheme,
     updateCustomSearchEngine,
     updateDockItem,
     updateTheme,
+    updateWebDavConfig,
+  }
+}
+
+function markPortableConfigDirty(config: LocalConfig): LocalConfig {
+  if (!config.sync || config.sync.baseline.dirty === true) {
+    return config
+  }
+  return {
+    ...config,
+    sync: {
+      ...config.sync,
+      baseline: createLocalSyncBaseline({
+        etag: config.sync.baseline.etag,
+        checkedAt: config.sync.baseline.checkedAt,
+        dirty: true,
+        ...(config.sync.baseline.autoCheckAttemptedAt
+          ? { autoCheckAttemptedAt: config.sync.baseline.autoCheckAttemptedAt }
+          : {}),
+      }),
+    },
   }
 }
 

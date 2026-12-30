@@ -19,7 +19,7 @@
 - `appearance.theme` 保存手动选择的外观主题。
 - `search.defaultEngine` 必须引用内置搜索引擎或 `search.customEngines` 中存在的引擎；每个自定义引擎保存稳定的 `id`、`name` 与 `searchTemplate`，`id` 使用 `custom-` 前缀。默认引擎删除后确定回退到内置 Bing。
 - `browser.dockEnabled` 是当前浏览器专属的布尔偏好，默认关闭；`dock.items` 是后续同步范围内的 Dock 项数组，仍只保存在本地，直到用户启用跨设备同步。两者的写入和读取相互独立。
-- 本地配置 v2 可选包含 `sync` 区块，用于在当前浏览器保存 HTTPS WebDAV 连接、同步启用状态以及最近一次成功验证得到的远端 ETag 与检查时间。缺省的 `sync` 是合法的既有 v2 数据，不触发迁移；存在时必须同时包含严格校验的 `connection` 与 `baseline`。凭据和同步基线不进入可移植远端文档，具体协议与首次同步决策见 ADR-0006。
+- 本地配置 v2 可选包含 `sync` 区块，用于在当前浏览器保存 HTTPS WebDAV 连接、同步启用状态以及最近一次成功验证得到的远端 ETag、检查时间、本地脏状态和可选的自动检查尝试时间。缺省的 `sync` 是合法的既有 v2 数据，不触发迁移；存在时必须同时包含严格校验的 `connection` 与 `baseline`。规范化后的 `baseline.dirty` 始终是布尔值：`true` 表示本地可移植配置相对远端基线存在待推送修改，`false` 表示没有待推送修改。所有新写入或更新的基线都显式持久化 `dirty: true` 或 `dirty: false`；旧基线缺失该字段时，解析器仅在内存中归一为 `false`，不因此触发迁移写入。`baseline.autoCheckAttemptedAt` 是可选规范 UTC 时间戳，用于把同一次页面打开波次中失败或冲突的自动检查合并为一次网络请求；它独立于成功的 `checkedAt`，缺省不触发迁移，过期或成功同步后可移除。凭据和同步基线不进入可移植远端文档，具体协议、首次同步与持续协调决策见 ADR-0006 与 ADR-0007。
 - 每个 Dock 项保存稳定且唯一的 `id`、最终展示名称和规范化后的绝对 HTTP/HTTPS URL。名称与 URL 在规范化后仍须满足长度上限，最多保存 64 个 Dock 项。
 - 每个 Dock 项可以包含可选的 `icon`，表示用户上传或显式从目标网站获取的最终**Dock 项图标**。缺省时界面仅使用本地名称与颜色生成字标，不保存任何图片。
 - `icon` 必须只包含 `source`、`mediaType` 和 `data`：`source` 为 `upload` 或 `website`；`mediaType` 为 `image/png`、`image/jpeg` 或 `image/webp`；`data` 为规范化 Base64 编码的最终静态图片字节。解码后的字节不得超过 16 KiB，实际文件签名必须与 `mediaType` 一致，SVG、APNG、动画 WebP 和其他格式均视为无效。这里的严格校验是存储 schema 与静态类型预检，不宣称实现完整图像解码器；应用生成的最终图标由 Canvas 重新编码。未知字段、非规范 Base64 或超过上限的图标使整个 v2 配置被判为损坏，不得覆盖或静默丢弃。

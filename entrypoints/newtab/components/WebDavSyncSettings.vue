@@ -3,12 +3,18 @@ import type { NewTabMessageKey } from '../messages'
 import type {
   WebDavRemoteSummary,
   WebDavSyncPhase,
+  WebDavSyncStatus,
 } from '../use-webdav-sync'
+import type {
+  WebDavConflictBinding,
+  WebDavConflictSnapshot,
+} from '../webdav-sync-coordinator'
 
 import { computed, ref, watch } from 'vue'
 
 const props = defineProps<{
   busy: boolean
+  conflict: WebDavConflictSnapshot | undefined
   connected: boolean
   disabled: boolean
   enabled: boolean
@@ -16,7 +22,10 @@ const props = defineProps<{
   getMessage: (key: NewTabMessageKey) => string
   pendingRemoteSummary: WebDavRemoteSummary | undefined
   phase: WebDavSyncPhase
+  remoteMissingBinding: WebDavConflictBinding | undefined
   statusMessageKey: NewTabMessageKey | undefined
+  remoteMissing: boolean
+  status: WebDavSyncStatus
 }>()
 
 const emit = defineEmits<{
@@ -28,6 +37,10 @@ const emit = defineEmits<{
     password: string
   }]
   disconnect: []
+  manualSync: []
+  recreateRemote: [binding: WebDavConflictBinding]
+  resolveConflictLocal: []
+  resolveConflictRemote: []
   uploadLocal: []
   useRemote: []
 }>()
@@ -54,6 +67,16 @@ const statusMessage = computed(() => {
   return props.statusMessageKey
     ? props.getMessage(props.statusMessageKey)
     : ''
+})
+const syncNowDisabled = computed(() => {
+  return props.disabled
+    || props.busy
+    || !props.enabled
+    || props.remoteMissing
+    || Boolean(props.conflict)
+})
+const conflictDecisionDisabled = computed(() => {
+  return props.disabled || props.busy || !props.enabled
 })
 
 watch(() => props.connected, (connected) => {
@@ -88,12 +111,19 @@ function onEnabledChange(event: Event) {
   target.checked = props.enabled
   emit('changeEnabled', nextEnabled)
 }
+
+function recreateRemote() {
+  if (props.remoteMissingBinding) {
+    emit('recreateRemote', props.remoteMissingBinding)
+  }
+}
 </script>
 
 <template>
   <section
     class="border-t border-line py-[18px]"
     aria-labelledby="webdav-sync-title"
+    :data-sync-status="props.status"
   >
     <h3
       id="webdav-sync-title"
@@ -251,9 +281,19 @@ function onEnabledChange(event: Event) {
     </template>
 
     <div v-else class="grid gap-3">
-      <p class="m-0 text-sm font-medium text-ink">
-        {{ props.getMessage('webDavConnectedSummary') }}
-      </p>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <p class="m-0 text-sm font-medium text-ink">
+          {{ props.getMessage('webDavConnectedSummary') }}
+        </p>
+        <button
+          class="h-8 cursor-pointer rounded-md border border-line bg-surface px-2.5 text-xs font-medium text-ink hover:bg-soft disabled:cursor-not-allowed disabled:opacity-50"
+          type="button"
+          :disabled="syncNowDisabled"
+          @click="emit('manualSync')"
+        >
+          {{ props.getMessage('webDavSyncNow') }}
+        </button>
+      </div>
 
       <div class="flex items-center justify-between gap-4">
         <label
@@ -277,6 +317,81 @@ function onEnabledChange(event: Event) {
       <p class="m-0 text-xs leading-normal text-muted">
         {{ props.getMessage('webDavEnabledHint') }}
       </p>
+
+      <div
+        v-if="props.remoteMissing"
+        class="rounded-md border border-accent/40 bg-accent/10 p-3"
+        role="group"
+        :aria-label="props.getMessage('webDavRemoteMissingTitle')"
+      >
+        <p class="mt-0 mb-1.5 text-sm font-semibold text-ink">
+          {{ props.getMessage('webDavRemoteMissingTitle') }}
+        </p>
+        <p class="mt-0 mb-2.5 text-xs leading-normal text-ink">
+          {{ props.getMessage('webDavRemoteMissingDescription') }}
+        </p>
+        <button
+          class="h-8 cursor-pointer rounded-md border-0 bg-accent px-2.5 text-xs font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          type="button"
+          :disabled="conflictDecisionDisabled || !props.remoteMissingBinding"
+          @click="recreateRemote"
+        >
+          {{ props.getMessage('webDavRecreateRemote') }}
+        </button>
+      </div>
+
+      <div
+        v-if="props.conflict"
+        class="rounded-md border border-accent/40 bg-accent/10 p-3"
+        role="group"
+        :aria-label="props.getMessage('webDavConflictTitle')"
+      >
+        <p class="mt-0 mb-2 text-sm font-semibold text-ink">
+          {{ props.getMessage('webDavConflictTitle') }}
+        </p>
+        <div class="mb-2 grid gap-1.5 text-xs text-ink">
+          <p class="m-0">
+            <strong>{{ props.getMessage('webDavLocalVersion') }}</strong>
+            <span>
+              {{ props.conflict.local.dock.items.length }}
+              {{ props.getMessage('webDavDockItemCountSuffix') }}，
+              {{ props.conflict.local.search.customEngines.length }}
+              {{ props.getMessage('webDavCustomEngineCountSuffix') }}
+            </span>
+          </p>
+          <p class="m-0">
+            <strong>{{ props.getMessage('webDavRemoteVersion') }}</strong>
+            <span>
+              {{ props.conflict.remote.dock.items.length }}
+              {{ props.getMessage('webDavDockItemCountSuffix') }}，
+              {{ props.conflict.remote.search.customEngines.length }}
+              {{ props.getMessage('webDavCustomEngineCountSuffix') }}
+            </span>
+          </p>
+        </div>
+        <p class="mt-0 mb-2.5 text-xs leading-normal text-ink">
+          {{ props.getMessage('webDavConflictWarning') }}
+        </p>
+        <div class="flex flex-wrap gap-2">
+          <button
+            class="h-8 cursor-pointer rounded-md border-0 bg-accent px-2.5 text-xs font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            type="button"
+            :disabled="conflictDecisionDisabled"
+            @click="emit('resolveConflictLocal')"
+          >
+            {{ props.getMessage('webDavUseLocalVersion') }}
+          </button>
+          <button
+            class="h-8 cursor-pointer rounded-md border border-line bg-surface px-2.5 text-xs font-medium text-ink hover:bg-soft disabled:cursor-not-allowed disabled:opacity-50"
+            type="button"
+            :disabled="conflictDecisionDisabled"
+            @click="emit('resolveConflictRemote')"
+          >
+            {{ props.getMessage('webDavUseRemoteVersion') }}
+          </button>
+        </div>
+      </div>
+
       <button
         class="h-9 justify-self-start cursor-pointer rounded-md border border-line bg-transparent px-3 text-sm text-ink hover:bg-soft disabled:cursor-not-allowed disabled:opacity-50"
         type="button"

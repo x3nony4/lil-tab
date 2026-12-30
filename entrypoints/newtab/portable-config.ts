@@ -32,8 +32,10 @@ export interface LocalSyncConnection extends WebDavConnectionInput {
 }
 
 export interface LocalSyncBaseline {
+  autoCheckAttemptedAt?: string
   etag: string
   checkedAt: string
+  dirty: boolean
 }
 
 export interface LocalSyncConfig {
@@ -84,6 +86,26 @@ export type PortableConfigJsonParseResult
     | { status: 'invalid-json' }
 
 export type WebDavConnectionSaveResult = 'conflict' | 'failed' | 'saved'
+
+export interface LocalSyncBaselineOptions {
+  autoCheckAttemptedAt?: string
+  checkedAt: string
+  dirty: boolean
+  etag: string
+}
+
+export function createLocalSyncBaseline(
+  options: LocalSyncBaselineOptions,
+): LocalSyncBaseline {
+  return {
+    etag: options.etag,
+    checkedAt: options.checkedAt,
+    dirty: options.dirty,
+    ...(options.autoCheckAttemptedAt === undefined
+      ? {}
+      : { autoCheckAttemptedAt: options.autoCheckAttemptedAt }),
+  }
+}
 
 export function validateWebDavDirectoryUrl(
   rawValue: string,
@@ -206,13 +228,20 @@ export function parseLocalSyncConfig(value: unknown): LocalSyncConfig | undefine
       'enabled',
     ])
     || !isRecord(value.baseline)
-    || !hasOnlyKeys(value.baseline, ['etag', 'checkedAt'])
+    || !hasOnlyKeys(value.baseline, [
+      'etag',
+      'checkedAt',
+      'dirty',
+      'autoCheckAttemptedAt',
+    ])
   ) {
     return undefined
   }
 
   const connection = value.connection
   const baseline = value.baseline
+  const autoCheckAttemptedAt = baseline.autoCheckAttemptedAt
+  const dirty = baseline.dirty
   if (
     typeof connection.directoryUrl !== 'string'
     || typeof connection.username !== 'string'
@@ -220,6 +249,14 @@ export function parseLocalSyncConfig(value: unknown): LocalSyncConfig | undefine
     || typeof connection.enabled !== 'boolean'
     || typeof baseline.etag !== 'string'
     || typeof baseline.checkedAt !== 'string'
+    || (
+      Object.hasOwn(baseline, 'autoCheckAttemptedAt')
+      && typeof autoCheckAttemptedAt !== 'string'
+    )
+    || (
+      Object.hasOwn(baseline, 'dirty')
+      && typeof dirty !== 'boolean'
+    )
   ) {
     return undefined
   }
@@ -234,6 +271,10 @@ export function parseLocalSyncConfig(value: unknown): LocalSyncConfig | undefine
     || validated.value.directoryUrl !== connection.directoryUrl
     || !parseStrongWebDavEtag(baseline.etag).valid
     || !isCanonicalTimestamp(baseline.checkedAt)
+    || (
+      typeof autoCheckAttemptedAt === 'string'
+      && !isCanonicalTimestamp(autoCheckAttemptedAt)
+    )
   ) {
     return undefined
   }
@@ -243,10 +284,14 @@ export function parseLocalSyncConfig(value: unknown): LocalSyncConfig | undefine
       ...validated.value,
       enabled: connection.enabled,
     },
-    baseline: {
+    baseline: createLocalSyncBaseline({
       etag: baseline.etag,
       checkedAt: baseline.checkedAt,
-    },
+      dirty: dirty === true,
+      ...(typeof autoCheckAttemptedAt === 'string'
+        ? { autoCheckAttemptedAt }
+        : {}),
+    }),
   }
 }
 

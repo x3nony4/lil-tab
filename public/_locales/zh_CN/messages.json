@@ -348,10 +348,10 @@
     "message": "WebDAV 服务拒绝访问该文件。"
   },
   "webDavNetworkFailed": {
-    "message": "网络不可用，WebDAV 连接未保存；本地配置仍可正常使用。"
+    "message": "网络不可用，WebDAV 请求未完成；本地配置仍可正常使用。"
   },
   "webDavTimeout": {
-    "message": "WebDAV 请求超时，连接未保存；本地配置仍可正常使用。"
+    "message": "WebDAV 请求超时，当前操作未完成；本地配置仍可正常使用。"
   },
   "webDavInvalidJson": {
     "message": "远端文件不是有效 JSON，已停止且不会覆盖。"
@@ -387,9 +387,57 @@
     "message": "上传后远端文件已不存在，无法确认同步基线。"
   },
   "webDavServerFailed": {
-    "message": "WebDAV 服务返回错误，连接未保存。"
+    "message": "WebDAV 服务返回错误，当前操作未完成。"
   },
   "webDavStorageFailed": {
-    "message": "无法保存本地连接信息，当前操作未完成。"
+    "message": "无法保存本地同步状态，当前操作未完成。"
+  },
+  "webDavSyncPermissionDenied": {
+    "message": "未授予访问该 WebDAV 来源的权限，无法继续同步。"
+  },
+  "webDavStatusUnconfigured": {
+    "message": "尚未配置跨设备同步。"
+  },
+  "webDavStatusDisabled": {
+    "message": "跨设备同步已暂停，本地配置仍可正常使用。"
+  },
+  "webDavStatusPending": {
+    "message": "本地有尚未同步的更改，可手动重试。"
+  },
+  "webDavChecking": {
+    "message": "正在检查远端配置…"
+  },
+  "webDavStatusSuccess": {
+    "message": "最近一次同步检查已完成。"
+  },
+  "webDavSyncNow": {
+    "message": "立即同步"
+  },
+  "webDavConflictTitle": {
+    "message": "同步冲突"
+  },
+  "webDavConflictWarning": {
+    "message": "请选择保留本地版本或远端版本。未选择的版本将被替换，且无法恢复。"
+  },
+  "webDavLocalVersion": {
+    "message": "本地版本"
+  },
+  "webDavRemoteVersion": {
+    "message": "远端版本"
+  },
+  "webDavUseLocalVersion": {
+    "message": "使用本地版本覆盖远端"
+  },
+  "webDavUseRemoteVersion": {
+    "message": "使用远端版本覆盖本地"
+  },
+  "webDavRemoteMissingTitle": {
+    "message": "远端同步文件已不存在"
+  },
+  "webDavRemoteMissingDescription": {
+    "message": "远端文件此前已同步，但当前返回不存在。本地配置已保留，不会把远端缺失视为删除。"
+  },
+  "webDavRecreateRemote": {
+    "message": "重新创建远端文件"
   }
 }

@@ -1,4 +1,8 @@
-import type { LocalConfig, Theme } from './config'
+import type {
+  LocalConfig,
+  LocalConfigSnapshotResult,
+  Theme,
+} from './config'
 import type { DockItemIcon } from './dock-icon'
 import type { NewTabMessageKey } from './messages'
 
@@ -6,12 +10,14 @@ import type {
   WebDavConnectionInput,
 } from './portable-config'
 import type {
+  WebDavReadOptions,
   WebDavReadResult,
   WebDavWriteRequest,
   WebDavWriteResult,
 } from './webdav-client'
 
 import { browser } from 'wxt/browser'
+import { parseLocalConfig } from './config'
 import {
   DOCK_ICON_SOURCE_MAX_BYTES,
   DockIconProcessingError,
@@ -43,30 +49,63 @@ export interface NewTabEnvironment {
   getMessage: (key: NewTabMessageKey) => string
   getSystemTheme: () => Theme
   createId: () => string
+  hasWebDavOriginPermission: (directoryUrl: string) => Promise<boolean>
   requestDockOriginPermission: (url: string) => Promise<boolean>
   requestWebDavOriginPermission: (directoryUrl: string) => Promise<boolean>
-  readWebDavConfig: (connection: WebDavConnectionInput) => Promise<WebDavReadResult>
+  readLocalConfigSnapshot: () => Promise<LocalConfigSnapshotResult>
+  readWebDavConfig: (
+    connection: WebDavConnectionInput,
+    options?: WebDavReadOptions,
+  ) => Promise<WebDavReadResult>
   writeWebDavConfig: (request: WebDavWriteRequest) => Promise<WebDavWriteResult>
   fetchDockPageTitle: (url: string) => Promise<string>
   fetchDockSiteIcon: (url: string) => Promise<DockItemIcon>
   prepareDockIconUpload: (file: File) => Promise<DockItemIcon>
   updateLocalConfig: (update: LocalConfigUpdater) => Promise<LocalConfigUpdateResult>
   watchLocalConfig: (listener: (current: unknown) => void) => () => void
+  withWebDavSyncLock: <Result>(operation: () => Promise<Result>) => Promise<Result>
   applyTheme: (theme: Theme) => void
   navigateTo: (url: string) => void
 }
 
 const LOCAL_CONFIG_KEY = 'lil-tab:local-config'
 const LOCAL_CONFIG_LOCK = 'lil-tab:local-config'
+const WEBDAV_SYNC_LOCK = 'lil-tab:webdav-sync'
 
 export function createBrowserEnvironment(): NewTabEnvironment {
   const webDavClient = createWebDavClient()
+  let syncLockTail = Promise.resolve()
+
+  function runFallbackSyncLock<Result>(
+    operation: () => Promise<Result>,
+  ): Promise<Result> {
+    const result = syncLockTail.then(operation)
+    syncLockTail = result.then(
+      () => undefined,
+      () => undefined,
+    )
+    return result
+  }
+
   async function requestOriginPermission(pattern: string | undefined): Promise<boolean> {
     if (!pattern) {
       return false
     }
     try {
       return await browser.permissions.request({
+        origins: [pattern],
+      })
+    }
+    catch {
+      return false
+    }
+  }
+  async function containsOriginPermission(pattern: string | undefined): Promise<boolean> {
+    if (!pattern) {
+      return false
+    }
+    try {
+      return await browser.permissions.contains({
         origins: [pattern],
       })
     }
@@ -87,13 +126,32 @@ export function createBrowserEnvironment(): NewTabEnvironment {
       ? 'dark'
       : 'light',
     createId: () => crypto.randomUUID(),
+    hasWebDavOriginPermission: directoryUrl => containsOriginPermission(
+      getWebDavOriginPermissionPattern(directoryUrl),
+    ),
     requestDockOriginPermission: url => requestOriginPermission(
       getDockOriginPermissionPattern(url),
     ),
     requestWebDavOriginPermission: directoryUrl => requestOriginPermission(
       getWebDavOriginPermissionPattern(directoryUrl),
     ),
-    readWebDavConfig: connection => webDavClient.readConfig(connection),
+    readLocalConfigSnapshot: async (): Promise<LocalConfigSnapshotResult> => {
+      try {
+        const stored = await browser.storage.local.get(LOCAL_CONFIG_KEY)
+        const parsed = parseLocalConfig(stored[LOCAL_CONFIG_KEY])
+        if (parsed.status === 'valid') {
+          return {
+            status: 'available',
+            config: parsed.config,
+          }
+        }
+        return { status: parsed.status }
+      }
+      catch {
+        return { status: 'unavailable' }
+      }
+    },
+    readWebDavConfig: (connection, options) => webDavClient.readConfig(connection, options),
     writeWebDavConfig: request => webDavClient.writeConfig(request),
     fetchDockPageTitle: url => fetchPageTitle(url),
     fetchDockSiteIcon: url => fetchSiteIcon(url),
@@ -156,6 +214,16 @@ export function createBrowserEnvironment(): NewTabEnvironment {
 
       browser.storage.onChanged.addListener(handleChange)
       return () => browser.storage.onChanged.removeListener(handleChange)
+    },
+    withWebDavSyncLock: async (operation) => {
+      if (navigator.locks) {
+        return navigator.locks.request(
+          WEBDAV_SYNC_LOCK,
+          { mode: 'exclusive' },
+          () => operation(),
+        )
+      }
+      return runFallbackSyncLock(operation)
     },
     applyTheme: (theme) => {
       document.documentElement.dataset.theme = theme

@@ -55,29 +55,40 @@ const {
   dockEnabled,
   dockItems,
   hasLocalPortableConfig,
+  readLatestConfig,
   reorderDockItem,
   saveWebDavConnection,
   selectedEngine,
   setWebDavEnabled,
+  subscribePortableConfigSaved,
   sync: localSync,
   theme,
   toggleTheme,
   updateCustomSearchEngine,
   updateDockItem,
   updateTheme,
+  updateWebDavConfig,
 } = useLocalConfig(props.environment, props.environment.getSystemTheme())
 const {
   busy: webDavBusy,
   cancelPending: cancelPendingWebDav,
   connected: webDavConnected,
   connect: connectWebDav,
+  conflict: webDavConflict,
   disconnect: disconnectWebDavConnection,
   enabled: webDavEnabled,
   failureMessageKey: webDavFailureMessageKey,
+  manualSync: manualSyncWebDav,
   pendingRemoteSummary: webDavPendingRemoteSummary,
   phase: webDavPhase,
+  recreateRemote: recreateRemoteWebDav,
+  remoteMissing: webDavRemoteMissing,
+  remoteMissingBinding: webDavRemoteMissingBinding,
+  resolveConflictLocal: resolveConflictLocalWebDav,
+  resolveConflictRemote: resolveConflictRemoteWebDav,
   setEnabled: setWebDavEnabledFromSettings,
   statusMessageKey: webDavStatusMessageKey,
+  syncStatus: webDavSyncStatus,
   uploadLocal: uploadLocalWebDav,
   useRemote: useRemoteWebDav,
 } = useWebDavSync(props.environment, {
@@ -85,9 +96,12 @@ const {
   capturePortableConfig,
   disconnectWebDav,
   hasLocalPortableConfig,
+  readLatestConfig,
   saveWebDavConnection,
   setWebDavEnabled,
+  subscribePortableConfigSaved,
   sync: localSync,
+  updateWebDavConfig,
 })
 const availableEngines = computed(() => getSearchEngines(customEngines.value))
 const dockValidationMessages: Record<DockItemValidationError, string> = {
@@ -513,12 +527,16 @@ async function confirmDeleteDockItem() {
         <WebDavSyncSettings
           :disabled="!canEditConfig"
           :busy="webDavBusy"
+          :conflict="webDavConflict"
           :connected="webDavConnected"
           :enabled="webDavEnabled"
           :phase="webDavPhase"
           :failure-message-key="webDavFailureMessageKey"
           :status-message-key="webDavStatusMessageKey"
           :pending-remote-summary="webDavPendingRemoteSummary"
+          :remote-missing="webDavRemoteMissing"
+          :remote-missing-binding="webDavRemoteMissingBinding"
+          :status="webDavSyncStatus"
           :get-message="environment.getMessage"
           @connect="connectWebDav"
           @upload-local="uploadLocalWebDav"
@@ -526,6 +544,10 @@ async function confirmDeleteDockItem() {
           @cancel-pending="cancelPendingWebDav"
           @change-enabled="setWebDavEnabledFromSettings"
           @disconnect="disconnectWebDavConnection"
+          @manual-sync="manualSyncWebDav"
+          @recreate-remote="recreateRemoteWebDav"
+          @resolve-conflict-local="resolveConflictLocalWebDav"
+          @resolve-conflict-remote="resolveConflictRemoteWebDav"
         />
       </template>
     </AppSettingsPanel>

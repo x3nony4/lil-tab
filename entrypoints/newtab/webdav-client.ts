@@ -40,6 +40,7 @@ export type WebDavFailureReason
 
 export type WebDavReadResult
   = | { status: 'found', document: PortableConfig, etag: string }
+    | { status: 'not-modified', etag: string }
     | { status: 'missing' }
     | { status: 'failure', reason: WebDavReadFailureReason }
 
@@ -56,8 +57,15 @@ export interface WebDavWriteRequest extends WebDavConnectionInput {
   precondition: WebDavWritePrecondition
 }
 
+export interface WebDavReadOptions {
+  ifNoneMatch?: string
+}
+
 export interface WebDavClient {
-  readConfig: (connection: WebDavConnectionInput) => Promise<WebDavReadResult>
+  readConfig: (
+    connection: WebDavConnectionInput,
+    options?: WebDavReadOptions,
+  ) => Promise<WebDavReadResult>
   writeConfig: (request: WebDavWriteRequest) => Promise<WebDavWriteResult>
 }
 
@@ -79,11 +87,29 @@ export function createWebDavClient(options: WebDavClientOptions = {}): WebDavCli
   const fetchImpl = options.fetch ?? defaultFetch
   const timeoutMs = options.timeoutMs ?? WEBDAV_REQUEST_TIMEOUT_MS
 
-  async function readConfig(connection: WebDavConnectionInput): Promise<WebDavReadResult> {
+  async function readConfig(
+    connection: WebDavConnectionInput,
+    options: WebDavReadOptions = {},
+  ): Promise<WebDavReadResult> {
+    if (options.ifNoneMatch !== undefined) {
+      const precondition = parseStrongWebDavEtag(options.ifNoneMatch)
+      if (!precondition.valid) {
+        return {
+          status: 'failure',
+          reason: precondition.reason,
+        }
+      }
+    }
+
     const outcome = await requestFile(connection, {
       method: 'GET',
       headers: {
         Accept: 'application/json',
+        ...(options.ifNoneMatch === undefined
+          ? {}
+          : {
+              'If-None-Match': options.ifNoneMatch,
+            }),
       },
     }, fetchImpl, timeoutMs)
     if (outcome.status === 'failure') {
@@ -101,6 +127,23 @@ export function createWebDavClient(options: WebDavClientOptions = {}): WebDavCli
     }
     if (response.status === 404) {
       return { status: 'missing' }
+    }
+    if (response.status === 304) {
+      if (options.ifNoneMatch === undefined) {
+        return { status: 'failure', reason: 'server' }
+      }
+      const etag = parseStrongWebDavEtag(
+        response.headers.get('etag') ?? options.ifNoneMatch,
+      )
+      return etag.valid
+        ? {
+            status: 'not-modified',
+            etag: etag.value,
+          }
+        : {
+            status: 'failure',
+            reason: etag.reason,
+          }
     }
     if (!isSuccessful(response.status)) {
       return { status: 'failure', reason: 'server' }
@@ -198,6 +241,12 @@ export function createWebDavClient(options: WebDavClientOptions = {}): WebDavCli
         reason: confirmed.reason,
       }
     }
+    if (confirmed.status === 'not-modified') {
+      return {
+        status: 'failure',
+        reason: 'server',
+      }
+    }
     if (!arePortableConfigsEqual(confirmed.document, request.document)) {
       return {
         status: 'failure',
@@ -248,7 +297,7 @@ async function requestFile(
     if (
       response.type === 'opaqueredirect'
       || response.redirected
-      || (response.status >= 300 && response.status < 400)
+      || (response.status >= 300 && response.status < 400 && response.status !== 304)
       || (response.url && response.url !== fileUrl)
     ) {
       await cancelBody(response)

@@ -42,6 +42,10 @@ export type LocalConfigParseResult
   = | { status: 'invalid' | 'missing' | 'unsupported' }
     | { status: 'valid', config: LocalConfig, migrated: boolean }
 
+export type LocalConfigSnapshotResult
+  = | { status: 'available', config: LocalConfig }
+    | { status: 'invalid' | 'missing' | 'unavailable' | 'unsupported' }
+
 interface ConfigEnvelope {
   theme: Theme
   search: Record<string, unknown>

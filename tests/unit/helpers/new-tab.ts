@@ -1,3 +1,4 @@
+import type { LocalConfigSnapshotResult } from '@/entrypoints/newtab/config'
 import type {
   LocalConfigUpdater,
   LocalConfigUpdateResult,
@@ -8,6 +9,7 @@ import type { NewTabMessageKey } from '@/entrypoints/newtab/messages'
 import { mount } from '@vue/test-utils'
 
 import App from '@/entrypoints/newtab/App.vue'
+import { parseLocalConfig } from '@/entrypoints/newtab/config'
 import localeMessages from '@/public/_locales/zh_CN/messages.json'
 
 let environmentSequence = 0
@@ -25,6 +27,7 @@ export interface LocalConfigHubOptions {
 export interface LocalConfigHub {
   readonly storedConfig: unknown
   readonly writeCount: number
+  readLocalConfigSnapshot: () => Promise<LocalConfigSnapshotResult>
   setFailRead: (value: boolean) => void
   setFailWrite: (value: boolean) => void
   updateLocalConfig: (update: LocalConfigUpdater) => Promise<LocalConfigUpdateResult>
@@ -56,6 +59,18 @@ export function createLocalConfigHub(options: LocalConfigHubOptions = {}): Local
     },
     get writeCount() {
       return writeCount
+    },
+    async readLocalConfigSnapshot(): Promise<LocalConfigSnapshotResult> {
+      if (failRead) {
+        return { status: 'unavailable' }
+      }
+      const parsed = parseLocalConfig(storedConfig)
+      return parsed.status === 'valid'
+        ? {
+            status: 'available',
+            config: parsed.config,
+          }
+        : { status: parsed.status }
     },
     setFailRead(value) {
       failRead = value
@@ -128,8 +143,10 @@ export function createTestEnvironment(
     getMessage: key => testMessages[key],
     getSystemTheme: () => currentSystemTheme,
     createId: () => `dock-${environmentId}-${++itemSequence}`,
+    hasWebDavOriginPermission: async () => true,
     requestDockOriginPermission: async () => true,
     requestWebDavOriginPermission: async () => false,
+    readLocalConfigSnapshot: () => hub.readLocalConfigSnapshot(),
     readWebDavConfig: async () => {
       throw new Error('Unexpected WebDAV read')
     },
@@ -145,6 +162,7 @@ export function createTestEnvironment(
     },
     updateLocalConfig: update => hub.updateLocalConfig(update),
     watchLocalConfig: listener => hub.watchLocalConfig(listener),
+    withWebDavSyncLock: operation => operation(),
     applyTheme: (theme) => {
       appliedThemes.push(theme)
     },

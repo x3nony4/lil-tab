@@ -110,6 +110,802 @@ describe('webdav settings and connection validation', () => {
   })
 })
 
+describe('continuous webdav sync settings', () => {
+  it('marks only portable mutations dirty and sends no request while sync is disabled', async () => {
+    const initialConfig = connectedConfig({
+      enabled: false,
+      dockEnabled: true,
+    })
+    const { hub, server, wrapper } = mountSyncPage({
+      initialConfig,
+    })
+    await flushPromises()
+
+    await wrapper.get('button[aria-label="切换到深色模式"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('button[aria-label="打开设置"]').trigger('click')
+    await wrapper.get('#dock-enabled').setValue(false)
+    await flushPromises()
+    await wrapper.get('#dock-enabled').setValue(true)
+    await flushPromises()
+    expect(syncBaseline(hub.storedConfig).dirty).toBe(false)
+    expect(server.requests).toEqual([])
+
+    await wrapper.get('[role="dialog"] select[aria-label="默认搜索引擎"]').setValue('google')
+    await flushPromises()
+    expect(syncBaseline(hub.storedConfig).dirty).toBe(true)
+    expect(server.requests).toEqual([])
+
+    await clearDirtyMarker(hub)
+    await wrapper.get('button[aria-label="关闭设置"]').trigger('click')
+    await wrapper.get('button[aria-label="添加 Dock 项"]').trigger('click')
+    await wrapper.get('input[aria-label="名称"]').setValue('Dirty Dock')
+    await wrapper.get('input[aria-label="网址"]').setValue('https://dirty.example/')
+    await wrapper.get('[role="dialog"] form').trigger('submit')
+    await flushPromises()
+    expect((hub.storedConfig as LocalConfig).dock.items[0]?.name).toBe('Dirty Dock')
+    expect(syncBaseline(hub.storedConfig).dirty).toBe(true)
+
+    await clearDirtyMarker(hub)
+    await wrapper.get('button[aria-label="打开设置"]').trigger('click')
+    await clickButton(wrapper, testMessages.addSearchEngine)
+    await wrapper.get('input[aria-label="名称"]').setValue('Dirty Search')
+    await wrapper.get('input[aria-label="搜索模板"]').setValue('https://search.example/?q={query}')
+    await wrapper.get('form[aria-label="自定义搜索引擎"]').trigger('submit')
+    await flushPromises()
+    expect(syncBaseline(hub.storedConfig).dirty).toBe(true)
+    expect(server.requests).toEqual([])
+  })
+
+  it('automatically checks and pushes after a portable local save when sync is enabled', async () => {
+    const { hub, server, wrapper } = mountSyncPage({
+      initialConfig: connectedConfig(),
+      remoteContent: serializePortableConfig(createPortableConfig({
+        defaultEngine: 'bing',
+        customEngines: [],
+        dockItems: [],
+      })),
+      remoteEtag: '"etag-1"',
+    })
+    await openSyncSettings(wrapper)
+
+    await wrapper.get('[role="dialog"] select[aria-label="默认搜索引擎"]').setValue('google')
+    await flushPromises()
+    await flushPromises()
+
+    expect(server.requests.map(request => request.method)).toEqual(['GET', 'PUT'])
+    expect(server.requests[0]?.headers['if-none-match']).toBe('"etag-1"')
+    expect(server.requests[1]?.headers['if-match']).toBe('"etag-1"')
+    expect(JSON.parse(server.content ?? '')).toMatchObject({
+      search: {
+        defaultEngine: 'google',
+      },
+    })
+    expect((hub.storedConfig as LocalConfig).sync?.baseline).toEqual({
+      etag: '"etag-2"',
+      checkedAt: FIXED_NOW.toISOString(),
+      dirty: false,
+    })
+  })
+
+  it('shows pending instead of success when reopening within five minutes after an offline local save', async () => {
+    const { environment, hub, server, wrapper } = mountSyncPage({
+      initialConfig: connectedConfig(),
+      remoteContent: serializePortableConfig(createPortableConfig({
+        defaultEngine: 'bing',
+        customEngines: [],
+        dockItems: [],
+      })),
+      remoteEtag: '"etag-1"',
+    })
+    await openSyncSettings(wrapper)
+    server.failNext('GET', new TypeError('offline'))
+
+    await wrapper.get('[role="dialog"] select[aria-label="默认搜索引擎"]').setValue('google')
+    await flushPromises()
+    await flushPromises()
+
+    expect((hub.storedConfig as LocalConfig).sync?.baseline.dirty).toBe(true)
+    expect(getSyncSection(wrapper).attributes('data-sync-status')).toBe('offline')
+    wrapper.unmount()
+
+    const reopened = mountNewTab(environment)
+    await flushPromises()
+    await openSyncSettings(reopened)
+
+    const section = getSyncSection(reopened)
+    expect(section.attributes('data-sync-status')).toBe('pending')
+    expect(section.text()).toContain(testMessages.webDavStatusPending)
+    expect(section.text()).not.toContain(testMessages.webDavStatusSuccess)
+    const manualButton = findButton(reopened, testMessages.webDavSyncNow)
+    expect(manualButton?.attributes('disabled')).toBeUndefined()
+    expect(server.requests).toHaveLength(1)
+
+    await clickButton(reopened, testMessages.webDavSyncNow)
+    expect(getSyncSection(reopened).attributes('data-sync-status')).toBe('success')
+    expect(server.requests.map(request => request.method)).toEqual(['GET', 'GET', 'PUT'])
+    expect((hub.storedConfig as LocalConfig).sync?.baseline.dirty).toBe(false)
+  })
+
+  it('keeps a new connection dirty when local portable data changes during the initial upload', async () => {
+    const { environment, hub, server, wrapper } = mountSyncPage()
+    await openSyncSettings(wrapper)
+    await connectToServer(wrapper)
+
+    const originalWrite = environment.writeWebDavConfig
+    const putStarted = createDeferred<void>()
+    const releasePut = createDeferred<void>()
+    environment.writeWebDavConfig = async (request) => {
+      putStarted.resolve()
+      await releasePut.promise
+      return originalWrite(request)
+    }
+
+    await clickButton(wrapper, testMessages.webDavConfirmCreate)
+    await putStarted.promise
+    await hub.updateLocalConfig((current) => {
+      const config = current as LocalConfig
+      return {
+        status: 'written',
+        config: {
+          ...config,
+          search: {
+            ...config.search,
+            defaultEngine: 'google',
+          },
+        },
+      }
+    })
+    releasePut.resolve()
+    await flushPromises()
+
+    expect(server.requests.map(request => request.method)).toEqual(['GET', 'PUT'])
+    expect(JSON.parse(server.requests[1]?.body ?? '')).toMatchObject({
+      search: {
+        defaultEngine: 'bing',
+      },
+    })
+    expect(portableFromLocalConfig(hub.storedConfig).search.defaultEngine).toBe('google')
+    expect((hub.storedConfig as LocalConfig).sync?.baseline).toEqual({
+      etag: '"etag-2"',
+      checkedAt: FIXED_NOW.toISOString(),
+      dirty: true,
+    })
+
+    await clickButton(wrapper, testMessages.webDavSyncNow)
+    expect(server.requests.map(request => request.method)).toEqual(['GET', 'PUT', 'GET', 'PUT'])
+    expect(JSON.parse(server.content ?? '')).toMatchObject({
+      search: {
+        defaultEngine: 'google',
+      },
+    })
+    expect((hub.storedConfig as LocalConfig).sync?.baseline).toEqual({
+      etag: '"etag-3"',
+      checkedAt: FIXED_NOW.toISOString(),
+      dirty: false,
+    })
+  })
+
+  it('shows unconfigured and disabled statuses without networking', async () => {
+    const unconfigured = mountSyncPage()
+    await openSyncSettings(unconfigured.wrapper)
+    expect(getSyncSection(unconfigured.wrapper).attributes('data-sync-status')).toBe('unconfigured')
+    expect(getSyncSection(unconfigured.wrapper).text()).toContain(testMessages.webDavStatusUnconfigured)
+    unconfigured.wrapper.unmount()
+
+    const disabled = mountSyncPage({
+      initialConfig: connectedConfig({
+        enabled: false,
+      }),
+      remoteContent: serializePortableConfig(createPortableConfig({
+        defaultEngine: 'bing',
+        customEngines: [],
+        dockItems: [],
+      })),
+      remoteEtag: '"etag-1"',
+    })
+    await openSyncSettings(disabled.wrapper)
+
+    const section = getSyncSection(disabled.wrapper)
+    expect(section.attributes('data-sync-status')).toBe('disabled')
+    expect(section.text()).toContain(testMessages.webDavStatusDisabled)
+    expect(findButton(disabled.wrapper, testMessages.webDavSyncNow)?.attributes('disabled'))
+      .toBeDefined()
+    expect(disabled.server.requests).toEqual([])
+  })
+
+  it('shows syncing then success while manual sync bypasses the five-minute throttle', async () => {
+    const { environment, server, wrapper } = mountSyncPage({
+      initialConfig: connectedConfig(),
+      remoteContent: serializePortableConfig(createPortableConfig({
+        defaultEngine: 'bing',
+        customEngines: [],
+        dockItems: [],
+      })),
+      remoteEtag: '"etag-1"',
+    })
+    await openSyncSettings(wrapper)
+
+    const originalRead = environment.readWebDavConfig
+    const started = createDeferred<void>()
+    const release = createDeferred<void>()
+    environment.readWebDavConfig = async (connection, readOptions) => {
+      started.resolve()
+      await release.promise
+      return originalRead(connection, readOptions)
+    }
+
+    const manualButton = findButton(wrapper, testMessages.webDavSyncNow)
+    if (!manualButton) {
+      throw new Error('Expected a manual sync button')
+    }
+    await manualButton.trigger('click')
+    await started.promise
+    expect(getSyncSection(wrapper).attributes('data-sync-status')).toBe('syncing')
+    expect(getSyncSection(wrapper).text()).toContain(testMessages.webDavChecking)
+
+    release.resolve()
+    await flushPromises()
+    expect(getSyncSection(wrapper).attributes('data-sync-status')).toBe('success')
+    expect(getSyncSection(wrapper).text()).toContain(testMessages.webDavStatusSuccess)
+    expect(server.requests).toHaveLength(1)
+    expect(server.requests[0]?.headers['if-none-match']).toBe('"etag-1"')
+  })
+
+  it('distinguishes offline, authentication, permission, and invalid-remote failures', async () => {
+    const cases = [
+      {
+        configure: () => {
+          return mountSyncPage({
+            initialConfig: connectedConfig(),
+            readFailureReason: 'network',
+          })
+        },
+        status: 'offline',
+        messageKey: 'webDavNetworkFailed',
+      },
+      {
+        configure: () => {
+          const page = mountSyncPage({
+            initialConfig: connectedConfig(),
+          })
+          page.server.failNext('GET', 401)
+          return page
+        },
+        status: 'authentication-failed',
+        messageKey: 'webDavAuthenticationFailed',
+      },
+      {
+        configure: () => {
+          return mountSyncPage({
+            initialConfig: connectedConfig(),
+            hasPermission: false,
+          })
+        },
+        status: 'permission-failed',
+        messageKey: 'webDavSyncPermissionDenied',
+      },
+      {
+        configure: () => {
+          return mountSyncPage({
+            initialConfig: connectedConfig(),
+            remoteContent: '{',
+            remoteEtag: '"etag-2"',
+          })
+        },
+        status: 'invalid-remote',
+        messageKey: 'webDavInvalidJson',
+      },
+    ] as const
+
+    for (const testCase of cases) {
+      const { wrapper } = testCase.configure()
+      await openSyncSettings(wrapper)
+      await clickButton(wrapper, testMessages.webDavSyncNow)
+
+      const section = getSyncSection(wrapper)
+      expect(section.attributes('data-sync-status')).toBe(testCase.status)
+      expect(section.get('[role="alert"]').text()).toBe(testMessages[testCase.messageKey])
+      wrapper.unmount()
+    }
+  })
+
+  it.each([
+    ['local', 'local'],
+    ['remote', 'remote'],
+  ] as const)(
+    'shows both conflict summaries and resolves explicitly with the %s version',
+    async (_choice, choice) => {
+      const local = portableWithDock('local', 'Local', 'https://local.example/')
+      const remote = portableWithDock('remote', 'Remote', 'https://remote.example/')
+      const { hub, server, wrapper } = mountSyncPage({
+        initialConfig: connectedConfig({
+          dirty: true,
+          local,
+        }),
+        remoteContent: serializePortableConfig(remote),
+        remoteEtag: '"etag-2"',
+      })
+      await openSyncSettings(wrapper)
+      await clickButton(wrapper, testMessages.webDavSyncNow)
+
+      const section = getSyncSection(wrapper)
+      expect(section.attributes('data-sync-status')).toBe('conflict')
+      const conflict = section.get(`[role="group"][aria-label="${testMessages.webDavConflictTitle}"]`)
+      expect(conflict.text()).toContain(testMessages.webDavLocalVersion)
+      expect(conflict.text()).toContain(testMessages.webDavRemoteVersion)
+      expect(conflict.text()).toContain('1 个 Dock 项')
+      expect(conflict.text()).toContain(testMessages.webDavConflictWarning)
+
+      await clickButton(
+        wrapper,
+        choice === 'local'
+          ? testMessages.webDavUseLocalVersion
+          : testMessages.webDavUseRemoteVersion,
+      )
+
+      expect(server.requests.map(request => request.method)).toEqual(
+        choice === 'local'
+          ? ['GET', 'PUT']
+          : ['GET', 'GET'],
+      )
+      expect(portableFromLocalConfig(hub.storedConfig)).toEqual(
+        choice === 'local'
+          ? local
+          : remote,
+      )
+      expect(getSyncSection(wrapper).attributes('data-sync-status')).toBe('success')
+      expect(
+        wrapper.find(`[role="group"][aria-label="${testMessages.webDavConflictTitle}"]`).exists(),
+      ).toBe(false)
+      expect(
+        choice === 'local'
+          ? server.requests[1]?.headers['if-match']
+          : server.requests[1]?.headers['if-none-match'],
+      ).toBe('"etag-2"')
+    },
+  )
+
+  it.each([
+    ['recreate', 'recreate'],
+    ['disconnect', 'disconnect'],
+  ] as const)(
+    'shows a distinct remote-missing state and supports %s',
+    async (_action, action) => {
+      const local = portableWithDock('local', 'Local', 'https://local.example/')
+      const { hub, server, wrapper } = mountSyncPage({
+        initialConfig: connectedConfig({
+          dirty: true,
+          local,
+        }),
+      })
+      await openSyncSettings(wrapper)
+      await clickButton(wrapper, testMessages.webDavSyncNow)
+
+      const section = getSyncSection(wrapper)
+      expect(section.attributes('data-sync-status')).toBe('remote-missing')
+      const missing = section.get(
+        `[role="group"][aria-label="${testMessages.webDavRemoteMissingTitle}"]`,
+      )
+      expect(missing.text()).toContain(testMessages.webDavRemoteMissingDescription)
+      expect(findButton(wrapper, testMessages.webDavRecreateRemote)).toBeDefined()
+      expect(findButton(wrapper, testMessages.webDavDisconnect)).toBeDefined()
+      expect(portableFromLocalConfig(hub.storedConfig)).toEqual(local)
+
+      await clickButton(
+        wrapper,
+        action === 'recreate'
+          ? testMessages.webDavRecreateRemote
+          : testMessages.webDavDisconnect,
+      )
+
+      if (action === 'recreate') {
+        expect(getSyncSection(wrapper).attributes('data-sync-status')).toBe('success')
+        expect(server.requests.map(request => request.method)).toEqual(['GET', 'PUT'])
+        expect(server.requests[1]?.headers['if-none-match']).toBe('*')
+        expect(JSON.parse(server.content ?? '')).toEqual(local)
+      }
+      else {
+        expect((hub.storedConfig as LocalConfig).sync).toBeUndefined()
+        expect(portableFromLocalConfig(hub.storedConfig)).toEqual(local)
+        expect(server.requests.map(request => request.method)).toEqual(['GET'])
+      }
+    },
+  )
+
+  it('performs one initial check on open and never starts timer-driven networking', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(FIXED_NOW)
+    const checkedAt = new Date(FIXED_NOW.getTime() - 5 * 60 * 1000).toISOString()
+    const { server, wrapper } = mountSyncPage({
+      initialConfig: connectedConfig({
+        checkedAt,
+      }),
+      now: () => new Date(Date.now()),
+      remoteContent: serializePortableConfig(createPortableConfig({
+        defaultEngine: 'bing',
+        customEngines: [],
+        dockItems: [],
+      })),
+      remoteEtag: '"etag-1"',
+    })
+
+    await flushPromises()
+    expect(server.requests).toHaveLength(1)
+
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000)
+    await flushPromises()
+    expect(server.requests).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('clears a conflict panel after a cross-tab disconnect and reconnect', async () => {
+    const local = portableWithDock('local', 'Local', 'https://local.example/')
+    const remote = portableWithDock('remote', 'Remote', 'https://remote.example/')
+    const { hub, server, wrapper } = mountSyncPage({
+      initialConfig: connectedConfig({
+        dirty: true,
+        local,
+      }),
+      remoteContent: serializePortableConfig(remote),
+      remoteEtag: '"etag-2"',
+    })
+    await openSyncSettings(wrapper)
+    await clickButton(wrapper, testMessages.webDavSyncNow)
+
+    expect(getSyncSection(wrapper).attributes('data-sync-status')).toBe('conflict')
+    expect(
+      wrapper.find(`[role="group"][aria-label="${testMessages.webDavConflictTitle}"]`).exists(),
+    ).toBe(true)
+    expect(findButton(wrapper, testMessages.webDavSyncNow)?.attributes('disabled'))
+      .toBeDefined()
+
+    await disconnectAcrossTabs(hub)
+    await flushPromises()
+    expect(getSyncSection(wrapper).attributes('data-sync-status')).toBe('unconfigured')
+    expect(
+      wrapper.find(`[role="group"][aria-label="${testMessages.webDavConflictTitle}"]`).exists(),
+    ).toBe(false)
+
+    await reconnectAcrossTabs(hub)
+    await flushPromises()
+    expect(getSyncSection(wrapper).attributes('data-sync-status')).not.toBe('conflict')
+    expect(
+      wrapper.find(`[role="group"][aria-label="${testMessages.webDavConflictTitle}"]`).exists(),
+    ).toBe(false)
+    expect(findButton(wrapper, testMessages.webDavSyncNow)?.attributes('disabled'))
+      .toBeUndefined()
+    expect(server.requests).toHaveLength(1)
+  })
+
+  it('clears a remote-missing panel after a cross-tab disconnect and reconnect', async () => {
+    const local = portableWithDock('local', 'Local', 'https://local.example/')
+    const { hub, server, wrapper } = mountSyncPage({
+      initialConfig: connectedConfig({
+        dirty: true,
+        local,
+      }),
+    })
+    await openSyncSettings(wrapper)
+    await clickButton(wrapper, testMessages.webDavSyncNow)
+
+    expect(getSyncSection(wrapper).attributes('data-sync-status')).toBe('remote-missing')
+    expect(
+      wrapper.find(
+        `[role="group"][aria-label="${testMessages.webDavRemoteMissingTitle}"]`,
+      ).exists(),
+    ).toBe(true)
+    expect(findButton(wrapper, testMessages.webDavSyncNow)?.attributes('disabled'))
+      .toBeDefined()
+
+    await disconnectAcrossTabs(hub)
+    await flushPromises()
+    expect(getSyncSection(wrapper).attributes('data-sync-status')).toBe('unconfigured')
+    expect(
+      wrapper.find(
+        `[role="group"][aria-label="${testMessages.webDavRemoteMissingTitle}"]`,
+      ).exists(),
+    ).toBe(false)
+
+    await reconnectAcrossTabs(hub)
+    await flushPromises()
+    expect(getSyncSection(wrapper).attributes('data-sync-status')).not.toBe('remote-missing')
+    expect(
+      wrapper.find(
+        `[role="group"][aria-label="${testMessages.webDavRemoteMissingTitle}"]`,
+      ).exists(),
+    ).toBe(false)
+    expect(findButton(wrapper, testMessages.webDavSyncNow)?.attributes('disabled'))
+      .toBeUndefined()
+    expect(server.requests).toHaveLength(1)
+  })
+
+  it.each([
+    ['offline', 'offline', 'webDavNetworkFailed'],
+    ['authentication', 'authentication-failed', 'webDavAuthenticationFailed'],
+  ] as const)(
+    'clears a prior %s failure after a cross-tab disconnect and reconnect',
+    async (failureCase, status, messageKey) => {
+      const { hub, server, wrapper } = mountSyncPage({
+        initialConfig: connectedConfig(),
+        remoteContent: serializePortableConfig(createPortableConfig({
+          defaultEngine: 'bing',
+          customEngines: [],
+          dockItems: [],
+        })),
+        remoteEtag: '"etag-1"',
+      })
+      await openSyncSettings(wrapper)
+      if (failureCase === 'offline') {
+        server.failNext('GET', new TypeError('offline'))
+      }
+      else {
+        server.failNext('GET', 401)
+      }
+      await clickButton(wrapper, testMessages.webDavSyncNow)
+
+      expect(getSyncSection(wrapper).attributes('data-sync-status')).toBe(status)
+      expect(getSyncSection(wrapper).get('[role="alert"]').text())
+        .toBe(testMessages[messageKey])
+
+      await disconnectAcrossTabs(hub)
+      await flushPromises()
+      expect(getSyncSection(wrapper).attributes('data-sync-status')).toBe('unconfigured')
+      expect(getSyncSection(wrapper).find('[role="alert"]').exists()).toBe(false)
+
+      await reconnectAcrossTabs(hub)
+      await flushPromises()
+      expect(getSyncSection(wrapper).attributes('data-sync-status')).not.toBe(status)
+      expect(getSyncSection(wrapper).find('[role="alert"]').exists()).toBe(false)
+      expect(findButton(wrapper, testMessages.webDavSyncNow)?.attributes('disabled'))
+        .toBeUndefined()
+      expect(server.requests).toHaveLength(1)
+    },
+  )
+
+  it('cannot restore or submit a stale first-connection decision after another tab connects and disconnects', async () => {
+    const { hub, server, wrapper } = mountSyncPage()
+    await openSyncSettings(wrapper)
+    await connectToServer(wrapper)
+
+    expect(findButton(wrapper, testMessages.webDavConfirmCreate)).toBeDefined()
+    expect(server.requests.map(request => request.method)).toEqual(['GET'])
+
+    await reconnectAcrossTabs(hub)
+    await flushPromises()
+    expect(wrapper.text()).toContain(testMessages.webDavConnectedSummary)
+    expect(findButton(wrapper, testMessages.webDavConfirmCreate)).toBeUndefined()
+
+    await disconnectAcrossTabs(hub)
+    await flushPromises()
+    expect(wrapper.find('input[aria-label="WebDAV 目录地址"]').exists()).toBe(true)
+    expect(findButton(wrapper, testMessages.webDavConfirmCreate)).toBeUndefined()
+    expect(server.requests.map(request => request.method)).toEqual(['GET'])
+    expect((hub.storedConfig as LocalConfig).sync).toBeUndefined()
+  })
+
+  it('shows storage failure when the initial sync snapshot cannot be read', async () => {
+    const { hub, server, wrapper } = mountSyncPage({
+      initialConfig: connectedConfig(),
+      remoteContent: serializePortableConfig(createPortableConfig({
+        defaultEngine: 'bing',
+        customEngines: [],
+        dockItems: [],
+      })),
+      remoteEtag: '"etag-1"',
+    })
+    await openSyncSettings(wrapper)
+    hub.setFailRead(true)
+
+    await clickButton(wrapper, testMessages.webDavSyncNow)
+
+    const section = getSyncSection(wrapper)
+    expect(section.attributes('data-sync-status')).toBe('storage-failed')
+    expect(section.get('[role="alert"]').text()).toBe(testMessages.webDavStorageFailed)
+    expect(server.requests).toEqual([])
+  })
+
+  it('shows storage failure when a conflict snapshot cannot be read after GET', async () => {
+    const local = portableWithDock('local', 'Local', 'https://local.example/')
+    const remote = portableWithDock('remote', 'Remote', 'https://remote.example/')
+    const { environment, hub, wrapper } = mountSyncPage({
+      initialConfig: connectedConfig({
+        dirty: true,
+        local,
+      }),
+      remoteContent: serializePortableConfig(remote),
+      remoteEtag: '"etag-2"',
+    })
+    await openSyncSettings(wrapper)
+    const originalRead = environment.readWebDavConfig
+    environment.readWebDavConfig = async (connection, options) => {
+      const result = await originalRead(connection, options)
+      hub.setFailRead(true)
+      return result
+    }
+
+    await clickButton(wrapper, testMessages.webDavSyncNow)
+
+    const section = getSyncSection(wrapper)
+    expect(section.attributes('data-sync-status')).toBe('storage-failed')
+    expect(section.get('[role="alert"]').text()).toBe(testMessages.webDavStorageFailed)
+    expect(wrapper.find(
+      `[role="group"][aria-label="${testMessages.webDavConflictTitle}"]`,
+    ).exists()).toBe(false)
+  })
+
+  it.each([
+    ['offline', 'offline', 'webDavNetworkFailed'],
+    ['authentication', 'authentication-failed', 'webDavAuthenticationFailed'],
+  ] as const)(
+    'clears a prior %s failure after a cross-tab pause and resumes cleanly',
+    async (failureCase, status, messageKey) => {
+      const { hub, server, wrapper } = mountSyncPage({
+        initialConfig: connectedConfig(),
+        remoteContent: serializePortableConfig(createPortableConfig({
+          defaultEngine: 'bing',
+          customEngines: [],
+          dockItems: [],
+        })),
+        remoteEtag: '"etag-1"',
+      })
+      await openSyncSettings(wrapper)
+      if (failureCase === 'offline') {
+        server.failNext('GET', new TypeError('offline'))
+      }
+      else {
+        server.failNext('GET', 401)
+      }
+      await clickButton(wrapper, testMessages.webDavSyncNow)
+      expect(getSyncSection(wrapper).attributes('data-sync-status')).toBe(status)
+      expect(getSyncSection(wrapper).get('[role="alert"]').text())
+        .toBe(testMessages[messageKey])
+
+      await setEnabledAcrossTabs(hub, false)
+      await flushPromises()
+      expect(getSyncSection(wrapper).attributes('data-sync-status')).toBe('disabled')
+      expect(getSyncSection(wrapper).find('[role="alert"]').exists()).toBe(false)
+
+      await setEnabledAcrossTabs(hub, true)
+      await flushPromises()
+      expect(getSyncSection(wrapper).attributes('data-sync-status')).toBe('idle')
+      expect(getSyncSection(wrapper).find('[role="alert"]').exists()).toBe(false)
+      expect(findButton(wrapper, testMessages.webDavSyncNow)?.attributes('disabled'))
+        .toBeUndefined()
+      expect(server.requests).toHaveLength(1)
+    },
+  )
+
+  it('clears a conflict panel on cross-tab pause and resumes pending without a stale panel', async () => {
+    const local = portableWithDock('local', 'Local', 'https://local.example/')
+    const remote = portableWithDock('remote', 'Remote', 'https://remote.example/')
+    const { hub, wrapper } = mountSyncPage({
+      initialConfig: connectedConfig({
+        dirty: true,
+        local,
+      }),
+      remoteContent: serializePortableConfig(remote),
+      remoteEtag: '"etag-2"',
+    })
+    await openSyncSettings(wrapper)
+    await clickButton(wrapper, testMessages.webDavSyncNow)
+    expect(wrapper.find(
+      `[role="group"][aria-label="${testMessages.webDavConflictTitle}"]`,
+    ).exists()).toBe(true)
+
+    await setEnabledAcrossTabs(hub, false)
+    await flushPromises()
+    expect(getSyncSection(wrapper).attributes('data-sync-status')).toBe('disabled')
+    expect(wrapper.find(
+      `[role="group"][aria-label="${testMessages.webDavConflictTitle}"]`,
+    ).exists()).toBe(false)
+
+    await setEnabledAcrossTabs(hub, true)
+    await flushPromises()
+    expect(getSyncSection(wrapper).attributes('data-sync-status')).toBe('pending')
+    expect(wrapper.find(
+      `[role="group"][aria-label="${testMessages.webDavConflictTitle}"]`,
+    ).exists()).toBe(false)
+    expect(findButton(wrapper, testMessages.webDavSyncNow)?.attributes('disabled'))
+      .toBeUndefined()
+  })
+
+  it('clears a remote-missing panel on cross-tab pause and resumes pending without a stale panel', async () => {
+    const local = portableWithDock('local', 'Local', 'https://local.example/')
+    const { hub, wrapper } = mountSyncPage({
+      initialConfig: connectedConfig({
+        dirty: true,
+        local,
+      }),
+    })
+    await openSyncSettings(wrapper)
+    await clickButton(wrapper, testMessages.webDavSyncNow)
+    expect(wrapper.find(
+      `[role="group"][aria-label="${testMessages.webDavRemoteMissingTitle}"]`,
+    ).exists()).toBe(true)
+
+    await setEnabledAcrossTabs(hub, false)
+    await flushPromises()
+    expect(getSyncSection(wrapper).attributes('data-sync-status')).toBe('disabled')
+    expect(wrapper.find(
+      `[role="group"][aria-label="${testMessages.webDavRemoteMissingTitle}"]`,
+    ).exists()).toBe(false)
+
+    await setEnabledAcrossTabs(hub, true)
+    await flushPromises()
+    expect(getSyncSection(wrapper).attributes('data-sync-status')).toBe('pending')
+    expect(wrapper.find(
+      `[role="group"][aria-label="${testMessages.webDavRemoteMissingTitle}"]`,
+    ).exists()).toBe(false)
+    expect(findButton(wrapper, testMessages.webDavSyncNow)?.attributes('disabled'))
+      .toBeUndefined()
+  })
+
+  it('does not recreate a replacement target when another tab reconnects after the recreate click', async () => {
+    const local = portableWithDock('local', 'Local', 'https://local.example/')
+    const { environment, hub, wrapper } = mountSyncPage({
+      initialConfig: connectedConfig({
+        dirty: true,
+        local,
+      }),
+    })
+    await openSyncSettings(wrapper)
+    await clickButton(wrapper, testMessages.webDavSyncNow)
+    expect(wrapper.find(
+      `[role="group"][aria-label="${testMessages.webDavRemoteMissingTitle}"]`,
+    ).exists()).toBe(true)
+
+    const lockEntered = createDeferred<void>()
+    const releaseLock = createDeferred<void>()
+    let gateLock = true
+    environment.withWebDavSyncLock = async (operation) => {
+      if (gateLock) {
+        gateLock = false
+        lockEntered.resolve()
+        await releaseLock.promise
+      }
+      return operation()
+    }
+    let writes = 0
+    const originalWrite = environment.writeWebDavConfig
+    environment.writeWebDavConfig = async (request) => {
+      writes += 1
+      return originalWrite(request)
+    }
+
+    const recreateButton = findButton(wrapper, testMessages.webDavRecreateRemote)
+    if (!recreateButton) {
+      throw new Error('Expected a recreate remote button')
+    }
+    await recreateButton.trigger('click')
+    await lockEntered.promise
+    await reconnectAcrossTabs(hub)
+    await flushPromises()
+
+    expect(wrapper.find(
+      `[role="group"][aria-label="${testMessages.webDavRemoteMissingTitle}"]`,
+    ).exists()).toBe(false)
+
+    releaseLock.resolve()
+    await flushPromises()
+    await flushPromises()
+
+    expect(writes).toBe(0)
+    expect(wrapper.find(
+      `[role="group"][aria-label="${testMessages.webDavRemoteMissingTitle}"]`,
+    ).exists()).toBe(true)
+    expect((hub.storedConfig as LocalConfig).sync).toMatchObject({
+      connection: {
+        username: 'bob',
+        password: 'new-secret',
+      },
+      baseline: {
+        etag: '"new-etag"',
+      },
+    })
+  })
+})
+
 describe('webdav first connection transfer', () => {
   it('requires confirmation before creating a missing remote file with the portable local config', async () => {
     const localConfig: LocalConfig = {
@@ -188,6 +984,7 @@ describe('webdav first connection transfer', () => {
       baseline: {
         etag: '"etag-2"',
         checkedAt: FIXED_NOW.toISOString(),
+        dirty: false,
       },
     })
 
@@ -285,6 +1082,7 @@ describe('webdav first connection transfer', () => {
         baseline: {
           etag: '"etag-1"',
           checkedAt: FIXED_NOW.toISOString(),
+          dirty: false,
         },
       },
     })
@@ -361,6 +1159,7 @@ describe('webdav first connection transfer', () => {
       baseline: {
         etag: '"etag-2"',
         checkedAt: FIXED_NOW.toISOString(),
+        dirty: false,
       },
     })
   })
@@ -442,6 +1241,7 @@ describe('webdav first connection transfer', () => {
         baseline: {
           etag: '"etag-1"',
           checkedAt: FIXED_NOW.toISOString(),
+          dirty: false,
         },
       },
     })
@@ -947,7 +1747,7 @@ describe('webdav first connection transfer', () => {
   })
 
   it('does not check or transfer automatically when an enabled connection is reopened', async () => {
-    const connectedConfig: LocalConfig = {
+    const connectedConfig = {
       ...EMPTY_CONFIG,
       appearance: {
         theme: 'dark',
@@ -1005,7 +1805,9 @@ describe('webdav first connection transfer', () => {
 })
 
 interface SyncPageOptions {
-  initialConfig?: LocalConfig
+  hasPermission?: boolean
+  initialConfig?: unknown
+  now?: () => Date
   onPermissionRequest?: (directoryUrl: string) => Promise<boolean>
   remoteContent?: string
   remoteEtag?: string
@@ -1031,17 +1833,21 @@ function mountSyncPage(options: SyncPageOptions = {}) {
   })
   const client = createWebDavClient({ fetch: server.fetch })
   const readFailureReason = options.readFailureReason
-  const readWebDavConfig = async (connection: WebDavConnectionInput) => {
+  const readWebDavConfig = async (
+    connection: WebDavConnectionInput,
+    readOptions?: Parameters<typeof client.readConfig>[1],
+  ) => {
     if (readFailureReason) {
       return {
         status: 'failure' as const,
         reason: readFailureReason,
       }
     }
-    return client.readConfig(connection)
+    return client.readConfig(connection, readOptions)
   }
   const { environment } = createTestEnvironment(hub, 'light', {
-    now: () => FIXED_NOW,
+    now: options.now ?? (() => FIXED_NOW),
+    hasWebDavOriginPermission: async () => options.hasPermission ?? true,
     requestWebDavOriginPermission: options.onPermissionRequest ?? (async () => true),
     readWebDavConfig,
     writeWebDavConfig: request => client.writeConfig(request),
@@ -1107,4 +1913,176 @@ function findButton(
   label: string,
 ) {
   return wrapper.findAll('button').find(candidate => candidate.text() === label)
+}
+
+function connectedConfig(options: {
+  checkedAt?: string
+  dockEnabled?: boolean
+  enabled?: boolean
+  dirty?: boolean
+  local?: ReturnType<typeof createPortableConfig>
+} = {}): LocalConfig {
+  const local = options.local
+  return {
+    ...EMPTY_CONFIG,
+    ...(local
+      ? {
+          search: {
+            defaultEngine: local.search.defaultEngine,
+            customEngines: local.search.customEngines,
+          },
+          dock: {
+            items: local.dock.items,
+          },
+        }
+      : {}),
+    browser: {
+      dockEnabled: options.dockEnabled ?? false,
+    },
+    sync: {
+      connection: {
+        directoryUrl: 'https://dav.example/root/',
+        username: 'alice',
+        password: 'app-password',
+        enabled: options.enabled ?? true,
+      },
+      baseline: {
+        etag: '"etag-1"',
+        checkedAt: options.checkedAt ?? FIXED_NOW.toISOString(),
+        dirty: options.dirty ?? false,
+      },
+    },
+  }
+}
+
+function portableWithDock(id: string, name: string, url: string) {
+  return createPortableConfig({
+    defaultEngine: 'bing',
+    customEngines: [],
+    dockItems: [
+      {
+        id,
+        name,
+        url,
+      },
+    ],
+  })
+}
+
+function portableFromLocalConfig(stored: unknown) {
+  const config = stored as LocalConfig
+  return createPortableConfig({
+    defaultEngine: config.search.defaultEngine,
+    customEngines: config.search.customEngines,
+    dockItems: config.dock.items,
+  })
+}
+
+function syncBaseline(stored: unknown) {
+  const config = stored as LocalConfig
+  if (!config.sync) {
+    throw new Error('Expected sync metadata to be stored')
+  }
+  return config.sync.baseline
+}
+
+async function clearDirtyMarker(hub: ReturnType<typeof createLocalConfigHub>) {
+  await hub.updateLocalConfig((current) => {
+    const config = current as LocalConfig
+    if (!config.sync) {
+      return {
+        status: 'unchanged',
+        config,
+      }
+    }
+    return {
+      status: 'written',
+      config: {
+        ...config,
+        sync: {
+          ...config.sync,
+          baseline: {
+            etag: config.sync.baseline.etag,
+            checkedAt: config.sync.baseline.checkedAt,
+            dirty: false,
+          },
+        },
+      },
+    }
+  })
+}
+
+async function disconnectAcrossTabs(
+  hub: ReturnType<typeof createLocalConfigHub>,
+) {
+  await hub.updateLocalConfig((current) => {
+    const config = current as LocalConfig
+    if (!config.sync) {
+      return {
+        status: 'unchanged',
+        config,
+      }
+    }
+    const disconnected = { ...config }
+    delete disconnected.sync
+    return {
+      status: 'written',
+      config: disconnected,
+    }
+  })
+}
+
+async function reconnectAcrossTabs(
+  hub: ReturnType<typeof createLocalConfigHub>,
+) {
+  await hub.updateLocalConfig((current) => {
+    const config = current as LocalConfig
+    return {
+      status: 'written',
+      config: {
+        ...config,
+        sync: {
+          connection: {
+            directoryUrl: 'https://new.example/root/',
+            username: 'bob',
+            password: 'new-secret',
+            enabled: true,
+          },
+          baseline: {
+            etag: '"new-etag"',
+            checkedAt: '2026-12-30T09:00:00.000Z',
+            dirty: false,
+          },
+        },
+      },
+    }
+  })
+}
+
+async function setEnabledAcrossTabs(
+  hub: ReturnType<typeof createLocalConfigHub>,
+  enabled: boolean,
+) {
+  await hub.updateLocalConfig((current) => {
+    const config = current as LocalConfig
+    if (!config.sync) {
+      return {
+        status: 'unchanged',
+        config,
+      }
+    }
+    return {
+      status: 'written',
+      config: {
+        ...config,
+        sync: {
+          ...config.sync,
+          connection: {
+            ...config.sync.connection,
+            enabled,
+          },
+        },
+      },
+    }
+  })
 }

@@ -120,7 +120,13 @@ describe('webdav connection boundaries', () => {
       },
     }
 
-    expect(parseLocalSyncConfig(stored)).toEqual(stored)
+    expect(parseLocalSyncConfig(stored)).toEqual({
+      ...stored,
+      baseline: {
+        ...stored.baseline,
+        dirty: false,
+      },
+    })
     expect(parseLocalSyncConfig({
       connection: stored.connection,
     })).toBeUndefined()
@@ -212,7 +218,7 @@ describe('local webdav sync metadata compatibility', () => {
     })
   })
 
-  it('accepts one atomic local connection and remote baseline section', () => {
+  it('normalizes a missing legacy dirty marker to false in memory', () => {
     const sync = {
       connection: {
         directoryUrl: 'https://dav.example/root/',
@@ -234,9 +240,121 @@ describe('local webdav sync metadata compatibility', () => {
       migrated: false,
       config: {
         ...baseConfig,
-        sync,
+        sync: {
+          ...sync,
+          baseline: {
+            ...sync.baseline,
+            dirty: false,
+          },
+        },
       },
     })
+  })
+
+  it('normalizes dirty to a boolean and rejects non-boolean values', () => {
+    const baseSync = {
+      connection: {
+        directoryUrl: 'https://dav.example/root/',
+        username: 'alice',
+        password: 'app-password',
+        enabled: true,
+      },
+      baseline: {
+        etag: '"etag-1"',
+        checkedAt: '2026-12-30T08:00:00.000Z',
+      },
+    }
+    const dirtySync = {
+      ...baseSync,
+      baseline: {
+        ...baseSync.baseline,
+        dirty: true,
+      },
+    }
+
+    expect(parseLocalConfig(baseConfig).status).toBe('valid')
+    expect(parseLocalConfig({
+      ...baseConfig,
+      sync: dirtySync,
+    })).toEqual({
+      status: 'valid',
+      migrated: false,
+      config: {
+        ...baseConfig,
+        sync: dirtySync,
+      },
+    })
+    expect(parseLocalConfig({
+      ...baseConfig,
+      sync: baseSync,
+    })).toEqual({
+      status: 'valid',
+      migrated: false,
+      config: {
+        ...baseConfig,
+        sync: {
+          ...baseSync,
+          baseline: {
+            ...baseSync.baseline,
+            dirty: false,
+          },
+        },
+      },
+    })
+    expect(parseLocalConfig({
+      ...baseConfig,
+      sync: {
+        ...baseSync,
+        baseline: {
+          ...baseSync.baseline,
+          dirty: 'yes',
+        },
+      },
+    })).toEqual({ status: 'invalid' })
+  })
+
+  it('accepts an optional canonical automatic-check attempt marker without requiring migration', () => {
+    const sync = {
+      connection: {
+        directoryUrl: 'https://dav.example/root/',
+        username: 'alice',
+        password: 'app-password',
+        enabled: true,
+      },
+      baseline: {
+        etag: '"etag-1"',
+        checkedAt: '2026-12-30T08:00:00.000Z',
+        autoCheckAttemptedAt: '2026-12-30T08:06:00.000Z',
+      },
+    }
+
+    expect(parseLocalConfig({
+      ...baseConfig,
+      sync,
+    })).toEqual({
+      status: 'valid',
+      migrated: false,
+      config: {
+        ...baseConfig,
+        sync: {
+          ...sync,
+          baseline: {
+            ...sync.baseline,
+            dirty: false,
+          },
+        },
+      },
+    })
+    expect(parseLocalConfig({
+      ...baseConfig,
+      sync: {
+        ...sync,
+        baseline: {
+          ...sync.baseline,
+          autoCheckAttemptedAt: '2026-12-30T08:06:00Z',
+        },
+      },
+    })).toEqual({ status: 'invalid' })
   })
 
   it.each([
@@ -296,7 +414,11 @@ describe('local webdav sync metadata compatibility', () => {
         etag: '"etag-1"',
         checkedAt: '2026-12-30T08:00:00.000Z',
       },
-    })?.baseline.etag).toBe('"etag-1"')
+    })?.baseline).toEqual({
+      etag: '"etag-1"',
+      checkedAt: '2026-12-30T08:00:00.000Z',
+      dirty: false,
+    })
   })
 
   it('accepts and persists a strong entity tag containing obs-text bytes 0x80 and 0x9F', () => {
@@ -437,6 +559,83 @@ describe('webdav client contract', () => {
       accept: 'application/json',
     }))
     expect(server.requests.some(request => request.method === 'PROPFIND')).toBe(false)
+  })
+
+  it('conditionally checks with If-None-Match and handles 304 without consuming a response body', async () => {
+    const bodyReader = vi.fn()
+    const arrayBuffer = vi.fn()
+    const client = createWebDavClient({
+      fetch: async (_input, init) => {
+        expect(new Headers(init.headers).get('if-none-match')).toBe('"etag-1"')
+        return {
+          body: {
+            getReader: bodyReader,
+          },
+          headers: new Headers({ etag: '"etag-1"' }),
+          redirected: false,
+          status: 304,
+          type: 'basic',
+          url: fileUrl,
+          arrayBuffer,
+        } as unknown as Response
+      },
+    })
+
+    await expect(client.readConfig(connection, {
+      ifNoneMatch: '"etag-1"',
+    })).resolves.toEqual({
+      status: 'not-modified',
+      etag: '"etag-1"',
+    })
+    expect(bodyReader).not.toHaveBeenCalled()
+    expect(arrayBuffer).not.toHaveBeenCalled()
+  })
+
+  it('uses the conditional GET ETag when a 304 omits ETag, but rejects invalid or weak values', async () => {
+    const conditionalClient = (etag?: string) => createWebDavClient({
+      fetch: async () => new Response(null, {
+        status: 304,
+        ...(etag === undefined
+          ? {}
+          : {
+              headers: {
+                etag,
+              },
+            }),
+      }),
+    })
+
+    await expect(conditionalClient().readConfig(connection, {
+      ifNoneMatch: '"etag-1"',
+    })).resolves.toEqual({
+      status: 'not-modified',
+      etag: '"etag-1"',
+    })
+    await expect(conditionalClient('W/"etag-2"').readConfig(connection, {
+      ifNoneMatch: '"etag-1"',
+    })).resolves.toEqual({
+      status: 'failure',
+      reason: 'unsupported-etag',
+    })
+    await expect(conditionalClient('bad').readConfig(connection, {
+      ifNoneMatch: '"etag-1"',
+    })).resolves.toEqual({
+      status: 'failure',
+      reason: 'invalid-etag',
+    })
+  })
+
+  it('rejects weak conditional GET input without sending a request', async () => {
+    const fetch = vi.fn()
+    const client = createWebDavClient({ fetch })
+
+    await expect(client.readConfig(connection, {
+      ifNoneMatch: 'W/"etag-1"',
+    })).resolves.toEqual({
+      status: 'failure',
+      reason: 'unsupported-etag',
+    })
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('uses non-credentialed, no-store, fail-closed fetch options', async () => {

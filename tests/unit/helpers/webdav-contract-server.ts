@@ -30,6 +30,10 @@ export class WebDavContractServer {
     this.fileUrl = options.fileUrl
     this.content = options.content
     this.etag = options.etag
+    const etagMatch = /^"etag-(\d+)"$/.exec(options.etag ?? '')
+    if (etagMatch?.[1]) {
+      this.etagSequence = Number(etagMatch[1])
+    }
     this.username = options.username ?? 'alice'
     this.password = options.password ?? 'app-password'
   }
@@ -43,6 +47,10 @@ export class WebDavContractServer {
   setDocument(content: string, etag = `"etag-${++this.etagSequence}"`) {
     this.content = content
     this.etag = etag
+    const match = /^"etag-(\d+)"$/.exec(etag)
+    if (match?.[1]) {
+      this.etagSequence = Math.max(this.etagSequence, Number(match[1]))
+    }
   }
 
   readonly fetch: WebDavFetch = async (input, init = {}) => {
@@ -86,6 +94,14 @@ export class WebDavContractServer {
     if (method === 'GET') {
       if (this.content === undefined || this.etag === undefined) {
         return new Response(null, { status: 404 })
+      }
+      if (headers.get('if-none-match') === this.etag) {
+        return new Response(null, {
+          status: 304,
+          headers: {
+            etag: this.etag,
+          },
+        })
       }
       return new Response(this.content, {
         status: 200,
