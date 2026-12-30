@@ -107,6 +107,7 @@ function onDockChange(event: Event) {
       </section>
 
       <slot name="search-settings" />
+      <slot name="sync-settings" />
 
       <section class="border-t border-line py-[18px]">
         <div class="flex items-center justify-between gap-4">

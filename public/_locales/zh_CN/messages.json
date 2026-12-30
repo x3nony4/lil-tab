@@ -238,5 +238,158 @@
   },
   "configSaveFailed": {
     "message": "本地配置保存失败，请稍后重试。"
+  },
+  "webDavSyncLabel": {
+    "message": "跨设备同步"
+  },
+  "webDavConnectionDescription": {
+    "message": "使用 HTTPS WebDAV 保存可移植配置。连接信息仅保存在当前浏览器。"
+  },
+  "webDavConnectionForm": {
+    "message": "WebDAV 连接"
+  },
+  "webDavDirectoryUrlLabel": {
+    "message": "WebDAV 目录地址"
+  },
+  "webDavDirectoryUrlPlaceholder": {
+    "message": "https://dav.example.com/lil-tab/"
+  },
+  "webDavUsernameLabel": {
+    "message": "用户名"
+  },
+  "webDavPasswordLabel": {
+    "message": "密码"
+  },
+  "webDavAppPasswordAdvice": {
+    "message": "建议使用应用专用密码。WebDAV 服务拥有者可以读取同步的 Dock 名称、网址、图标和搜索配置。"
+  },
+  "webDavConnect": {
+    "message": "连接"
+  },
+  "webDavConnecting": {
+    "message": "正在验证连接…"
+  },
+  "webDavUploading": {
+    "message": "正在上传本地配置…"
+  },
+  "webDavFetching": {
+    "message": "正在获取远端配置…"
+  },
+  "webDavSaving": {
+    "message": "正在保存连接…"
+  },
+  "webDavConnectedSummary": {
+    "message": "已连接 WebDAV"
+  },
+  "webDavEnabledLabel": {
+    "message": "启用同步"
+  },
+  "webDavEnabledHint": {
+    "message": "关闭同步会停止联网，并保留本地配置与连接信息。"
+  },
+  "webDavDisconnect": {
+    "message": "断开连接"
+  },
+  "webDavRemoteMissingConfirmation": {
+    "message": "远端尚未创建配置文件。确认后将创建固定文件并上传当前本地配置。"
+  },
+  "webDavConfirmCreate": {
+    "message": "创建并上传本地配置"
+  },
+  "webDavRemoteForEmptyLocal": {
+    "message": "当前本地没有可移植配置。远端存在有效配置，确认后将采用远端内容。"
+  },
+  "webDavLocalRemoteChoice": {
+    "message": "本地和远端都存在可移植配置。请明确选择上传本地配置或使用远端配置。"
+  },
+  "webDavUseRemote": {
+    "message": "使用远端配置"
+  },
+  "webDavUploadLocal": {
+    "message": "上传本地配置"
+  },
+  "webDavRemoteSummary": {
+    "message": "远端配置摘要"
+  },
+  "webDavDockItemCountSuffix": {
+    "message": "个 Dock 项"
+  },
+  "webDavCustomEngineCountSuffix": {
+    "message": "个自定义搜索引擎"
+  },
+  "webDavCancelPending": {
+    "message": "取消连接"
+  },
+  "webDavDirectoryUrlRequired": {
+    "message": "请输入 WebDAV 目录地址。"
+  },
+  "webDavDirectoryUrlInvalid": {
+    "message": "请输入不含凭据、查询参数、片段或通配符的 HTTPS WebDAV 目录地址。"
+  },
+  "webDavUsernameRequired": {
+    "message": "请输入用户名。"
+  },
+  "webDavUsernameInvalid": {
+    "message": "用户名无效或过长。"
+  },
+  "webDavPasswordRequired": {
+    "message": "请输入密码。"
+  },
+  "webDavPasswordInvalid": {
+    "message": "密码无效或过长。"
+  },
+  "webDavPermissionDenied": {
+    "message": "未授予访问该 WebDAV 来源的权限，连接未保存。"
+  },
+  "webDavAuthenticationFailed": {
+    "message": "WebDAV 认证失败，请检查用户名和应用专用密码。"
+  },
+  "webDavForbidden": {
+    "message": "WebDAV 服务拒绝访问该文件。"
+  },
+  "webDavNetworkFailed": {
+    "message": "网络不可用，WebDAV 连接未保存；本地配置仍可正常使用。"
+  },
+  "webDavTimeout": {
+    "message": "WebDAV 请求超时，连接未保存；本地配置仍可正常使用。"
+  },
+  "webDavInvalidJson": {
+    "message": "远端文件不是有效 JSON，已停止且不会覆盖。"
+  },
+  "webDavInvalidDocument": {
+    "message": "远端配置内容无效，已停止且不会覆盖。"
+  },
+  "webDavInvalidEtag": {
+    "message": "WebDAV 服务未返回有效的强 ETag，已停止且不会覆盖。"
+  },
+  "webDavUnsupportedFormat": {
+    "message": "远端配置格式不受支持，已停止且不会覆盖。"
+  },
+  "webDavUnsupportedEtag": {
+    "message": "WebDAV 服务仅返回弱 ETag，无法安全执行条件覆盖，已停止且不会覆盖。"
+  },
+  "webDavUnsupportedVersion": {
+    "message": "远端配置版本不受支持，已停止且不会覆盖。"
+  },
+  "webDavPreconditionFailed": {
+    "message": "远端配置已发生变化，已停止操作且不会覆盖。"
+  },
+  "webDavConflict": {
+    "message": "WebDAV 服务报告文件冲突，已停止操作。"
+  },
+  "webDavLocalChanged": {
+    "message": "本地配置已发生变化，请重新选择上传本地配置或使用远端配置。"
+  },
+  "webDavRemoteChanged": {
+    "message": "远端文件状态已变化，请重新连接后再选择。"
+  },
+  "webDavRemoteMissingAfterWrite": {
+    "message": "上传后远端文件已不存在，无法确认同步基线。"
+  },
+  "webDavServerFailed": {
+    "message": "WebDAV 服务返回错误，连接未保存。"
+  },
+  "webDavStorageFailed": {
+    "message": "无法保存本地连接信息，当前操作未完成。"
   }
 }

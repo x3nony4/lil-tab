@@ -13,12 +13,14 @@ import DockBar from './components/DockBar.vue'
 import DockDeleteDialog from './components/DockDeleteDialog.vue'
 import DockItemDialog from './components/DockItemDialog.vue'
 import SearchEngineSettings from './components/SearchEngineSettings.vue'
+import WebDavSyncSettings from './components/WebDavSyncSettings.vue'
 import {
   buildSearchUrl,
   getSearchEngine,
   getSearchEngines,
 } from './search-engines'
 import { useLocalConfig } from './use-local-config'
+import { useWebDavSync } from './use-webdav-sync'
 
 const props = defineProps<{
   environment: NewTabEnvironment
@@ -41,6 +43,7 @@ const {
   addCustomSearchEngine,
   addDockItem,
   canEditConfig,
+  capturePortableConfig,
   changeDefaultEngine,
   changeDockEnabled,
   configIssue,
@@ -48,16 +51,44 @@ const {
   defaultEngine,
   deleteCustomSearchEngine,
   deleteDockItem,
+  disconnectWebDav,
   dockEnabled,
   dockItems,
+  hasLocalPortableConfig,
   reorderDockItem,
+  saveWebDavConnection,
   selectedEngine,
+  setWebDavEnabled,
+  sync: localSync,
   theme,
   toggleTheme,
   updateCustomSearchEngine,
   updateDockItem,
   updateTheme,
 } = useLocalConfig(props.environment, props.environment.getSystemTheme())
+const {
+  busy: webDavBusy,
+  cancelPending: cancelPendingWebDav,
+  connected: webDavConnected,
+  connect: connectWebDav,
+  disconnect: disconnectWebDavConnection,
+  enabled: webDavEnabled,
+  failureMessageKey: webDavFailureMessageKey,
+  pendingRemoteSummary: webDavPendingRemoteSummary,
+  phase: webDavPhase,
+  setEnabled: setWebDavEnabledFromSettings,
+  statusMessageKey: webDavStatusMessageKey,
+  uploadLocal: uploadLocalWebDav,
+  useRemote: useRemoteWebDav,
+} = useWebDavSync(props.environment, {
+  canEditConfig,
+  capturePortableConfig,
+  disconnectWebDav,
+  hasLocalPortableConfig,
+  saveWebDavConnection,
+  setWebDavEnabled,
+  sync: localSync,
+})
 const availableEngines = computed(() => getSearchEngines(customEngines.value))
 const dockValidationMessages: Record<DockItemValidationError, string> = {
   'icon-invalid': props.environment.getMessage('dockIconInvalid'),
@@ -476,6 +507,25 @@ async function confirmDeleteDockItem() {
           @add-custom-engine="addCustomSearchEngine"
           @update-custom-engine="updateCustomSearchEngine"
           @delete-custom-engine="deleteCustomSearchEngine"
+        />
+      </template>
+      <template #sync-settings>
+        <WebDavSyncSettings
+          :disabled="!canEditConfig"
+          :busy="webDavBusy"
+          :connected="webDavConnected"
+          :enabled="webDavEnabled"
+          :phase="webDavPhase"
+          :failure-message-key="webDavFailureMessageKey"
+          :status-message-key="webDavStatusMessageKey"
+          :pending-remote-summary="webDavPendingRemoteSummary"
+          :get-message="environment.getMessage"
+          @connect="connectWebDav"
+          @upload-local="uploadLocalWebDav"
+          @use-remote="useRemoteWebDav"
+          @cancel-pending="cancelPendingWebDav"
+          @change-enabled="setWebDavEnabledFromSettings"
+          @disconnect="disconnectWebDavConnection"
         />
       </template>
     </AppSettingsPanel>

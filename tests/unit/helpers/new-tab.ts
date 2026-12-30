@@ -111,6 +111,7 @@ export function createLocalConfigHub(options: LocalConfigHubOptions = {}): Local
 export function createTestEnvironment(
   hub: LocalConfigHub,
   systemTheme: Theme = 'light',
+  overrides: Partial<NewTabEnvironment> = {},
 ) {
   const environmentId = ++environmentSequence
   let itemSequence = 0
@@ -128,6 +129,13 @@ export function createTestEnvironment(
     getSystemTheme: () => currentSystemTheme,
     createId: () => `dock-${environmentId}-${++itemSequence}`,
     requestDockOriginPermission: async () => true,
+    requestWebDavOriginPermission: async () => false,
+    readWebDavConfig: async () => {
+      throw new Error('Unexpected WebDAV read')
+    },
+    writeWebDavConfig: async () => {
+      throw new Error('Unexpected WebDAV write')
+    },
     fetchDockPageTitle: async () => 'Fetched page title',
     fetchDockSiteIcon: async () => {
       throw new Error('Unexpected Dock site icon fetch')
@@ -143,6 +151,7 @@ export function createTestEnvironment(
     navigateTo: (url) => {
       navigations.push(url)
     },
+    ...overrides,
   }
 
   return {

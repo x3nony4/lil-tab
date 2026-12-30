@@ -2,6 +2,7 @@ import type { DockItemIcon } from './dock-icon'
 
 import { DOCK_ITEM_NAME_MAX_LENGTH } from './dock'
 import { prepareDockItemIcon } from './dock-icon'
+import { getOriginPermissionPattern } from './origin-permissions'
 
 export const DOCK_HTML_MAX_BYTES = 512 * 1024
 export const DOCK_ICON_RESPONSE_MAX_BYTES = 512 * 1024
@@ -44,14 +45,9 @@ class DockRedirectError extends Error {
 
 export function getDockOriginPermissionPattern(urlValue: string): string | undefined {
   const url = parseHttpUrl(urlValue)
-  if (!url || hasWildcardAuthority(url.hostname)) {
-    return undefined
-  }
-
-  const hostname = url.hostname.includes(':') && !url.hostname.startsWith('[')
-    ? `[${url.hostname}]`
-    : url.hostname
-  return `${url.protocol}//${hostname}/*`
+  return url
+    ? getOriginPermissionPattern(url)
+    : undefined
 }
 
 export async function fetchDockPageTitle(
@@ -334,10 +330,6 @@ function parseHttpUrl(value: string): URL | undefined {
 function isHttpUrl(url: URL): boolean {
   return (url.protocol === 'http:' || url.protocol === 'https:')
     && Boolean(url.hostname)
-}
-
-function hasWildcardAuthority(hostname: string): boolean {
-  return hostname.includes('*') || /%2a/i.test(hostname)
 }
 
 async function cancelBody(response: Response): Promise<void> {

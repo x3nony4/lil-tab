@@ -1132,6 +1132,9 @@ describe('new tab page', () => {
       'https:///example.com',
       'http:example.com',
       'http:///example.com',
+      'https://*.example.com/path',
+      'https://%2a.example.com/path',
+      'https://%2A.example.com/path',
     ]) {
       await urlInput.setValue(malformedUrl)
       await dialog.get('form').trigger('submit')

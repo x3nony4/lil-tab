@@ -48,4 +48,42 @@ describe('browser environment Dock permissions', () => {
     ).resolves.toBe(false)
     expect(permissionsRequest).not.toHaveBeenCalled()
   })
+
+  it('requests only the normalized WebDAV directory origin during an explicit action', async () => {
+    permissionsRequest.mockResolvedValue(true)
+    const environment = createBrowserEnvironment()
+
+    await expect(
+      environment.requestWebDavOriginPermission('https://Dav.Example.com:8443/config/root'),
+    ).resolves.toBe(true)
+    expect(permissionsRequest).toHaveBeenCalledWith({
+      origins: ['https://dav.example.com/*'],
+    })
+  })
+
+  it.each([
+    'http://dav.example/config',
+    'https://*',
+    'https://*.example.com/config',
+    'https://%2a.example.com/config',
+    'https://user:secret@dav.example/config',
+    'https://dav.example/config?token=secret',
+    'https://dav.example/config#fragment',
+  ])('never requests host permission for an unsafe WebDAV directory URL: %s', async (url) => {
+    const environment = createBrowserEnvironment()
+
+    await expect(
+      environment.requestWebDavOriginPermission(url),
+    ).resolves.toBe(false)
+    expect(permissionsRequest).not.toHaveBeenCalled()
+  })
+
+  it('treats a cancelled WebDAV permission prompt as unavailable', async () => {
+    permissionsRequest.mockRejectedValue(new Error('Permission prompt cancelled'))
+    const environment = createBrowserEnvironment()
+
+    await expect(
+      environment.requestWebDavOriginPermission('https://dav.example/root'),
+    ).resolves.toBe(false)
+  })
 })

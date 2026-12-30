@@ -1,5 +1,7 @@
 import type { NewTabMessageKey } from './messages'
 
+import { hasOnlyKeys, isRecord } from './validation'
+
 export const BUILT_IN_SEARCH_ENGINES = [
   {
     id: 'bing',
@@ -212,6 +214,39 @@ export function createCustomSearchEngine(
     id,
     ...normalizeCustomSearchEngineDraft(draft),
   }
+}
+
+export function parseCustomSearchEngines(raw: unknown[]): CustomSearchEngine[] | undefined {
+  const customEngines: CustomSearchEngine[] = []
+  const seenIds = new Set<CustomSearchEngineId>()
+
+  for (const value of raw) {
+    if (
+      !isRecord(value)
+      || !hasOnlyKeys(value, ['id', 'name', 'searchTemplate'])
+      || !isCustomSearchEngineId(value.id)
+      || seenIds.has(value.id)
+      || typeof value.name !== 'string'
+      || typeof value.searchTemplate !== 'string'
+      || value.name !== value.name.trim()
+      || value.searchTemplate !== value.searchTemplate.trim()
+      || validateCustomSearchEngineDraft({
+        name: value.name,
+        searchTemplate: value.searchTemplate,
+      }).length > 0
+    ) {
+      return undefined
+    }
+
+    seenIds.add(value.id)
+    customEngines.push({
+      id: value.id,
+      name: value.name,
+      searchTemplate: value.searchTemplate,
+    })
+  }
+
+  return customEngines
 }
 
 export function buildSearchUrl(engine: SearchEngine, keywords: string): string {

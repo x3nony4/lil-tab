@@ -1,17 +1,17 @@
 import type { DockItem } from './dock'
+import type { LocalSyncConfig } from './portable-config'
 import type {
   CustomSearchEngine,
-  CustomSearchEngineId,
   SearchEngineId,
 } from './search-engines'
 
-import { DOCK_ITEM_LIMIT, isStoredDockItem } from './dock'
+import { parseStoredDockItems } from './dock'
+import { parseLocalSyncConfig } from './portable-config'
 import {
   DEFAULT_SEARCH_ENGINE_ID,
   isBuiltInSearchEngineId,
-  isCustomSearchEngineId,
   isSearchEngineId,
-  validateCustomSearchEngineDraft,
+  parseCustomSearchEngines,
 } from './search-engines'
 import { hasOnlyKeys, isRecord } from './validation'
 
@@ -35,6 +35,7 @@ export interface LocalConfig {
   dock: {
     items: DockItem[]
   }
+  sync?: LocalSyncConfig
 }
 
 export type LocalConfigParseResult
@@ -83,6 +84,7 @@ export function parseLocalConfig(raw: unknown): LocalConfigParseResult {
     'search',
     'browser',
     'dock',
+    'sync',
   ])
   if (
     !envelope
@@ -108,12 +110,20 @@ export function parseLocalConfig(raw: unknown): LocalConfigParseResult {
     || typeof browser.dockEnabled !== 'boolean'
     || !isRecord(dock)
     || !hasOnlyKeys(dock, ['items'])
-    || !Array.isArray(dock.items)
-    || dock.items.length > DOCK_ITEM_LIMIT
-    || !dock.items.every(isStoredDockItem)
-    || new Set(dock.items.map(item => item.id)).size !== dock.items.length
   ) {
     return { status: 'invalid' }
+  }
+  const dockItems = parseStoredDockItems(dock.items)
+  if (!dockItems) {
+    return { status: 'invalid' }
+  }
+
+  let sync: LocalSyncConfig | undefined
+  if (Object.hasOwn(raw, 'sync')) {
+    sync = parseLocalSyncConfig(raw.sync)
+    if (!sync) {
+      return { status: 'invalid' }
+    }
   }
 
   return {
@@ -124,7 +134,8 @@ export function parseLocalConfig(raw: unknown): LocalConfigParseResult {
       envelope.search.defaultEngine,
       customEngines,
       browser.dockEnabled,
-      dock.items,
+      dockItems,
+      sync,
     ),
   }
 }
@@ -178,47 +189,15 @@ function parseConfigEnvelope(
   }
 }
 
-function parseCustomSearchEngines(raw: unknown[]): CustomSearchEngine[] | undefined {
-  const customEngines: CustomSearchEngine[] = []
-  const seenIds = new Set<CustomSearchEngineId>()
-
-  for (const value of raw) {
-    if (
-      !isRecord(value)
-      || !hasOnlyKeys(value, ['id', 'name', 'searchTemplate'])
-      || !isCustomSearchEngineId(value.id)
-      || seenIds.has(value.id)
-      || typeof value.name !== 'string'
-      || typeof value.searchTemplate !== 'string'
-      || value.name !== value.name.trim()
-      || value.searchTemplate !== value.searchTemplate.trim()
-      || validateCustomSearchEngineDraft({
-        name: value.name,
-        searchTemplate: value.searchTemplate,
-      }).length > 0
-    ) {
-      return undefined
-    }
-
-    seenIds.add(value.id)
-    customEngines.push({
-      id: value.id,
-      name: value.name,
-      searchTemplate: value.searchTemplate,
-    })
-  }
-
-  return customEngines
-}
-
 function createLocalConfig(
   theme: Theme,
   defaultEngine: SearchEngineId,
   customEngines: CustomSearchEngine[],
   dockEnabled: boolean,
   dockItems: DockItem[],
+  sync?: LocalSyncConfig,
 ): LocalConfig {
-  return {
+  const config: LocalConfig = {
     schemaVersion: LOCAL_CONFIG_SCHEMA_VERSION,
     appearance: {
       theme,
@@ -234,6 +213,10 @@ function createLocalConfig(
       items: dockItems,
     },
   }
+  if (sync) {
+    config.sync = sync
+  }
+  return config
 }
 
 function isTheme(value: unknown): value is Theme {

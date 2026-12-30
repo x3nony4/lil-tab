@@ -116,6 +116,27 @@ test('覆盖浏览器的新标签页并显示正式名称', async ({ extensionCo
     permissions: ['storage'],
     optionalHostPermissions: ['http://*/*', 'https://*/*'],
   })
+
+  const grantedPermissions = await page.evaluate(async () => {
+    const runtime = (
+      globalThis as typeof globalThis & {
+        chrome?: {
+          permissions?: {
+            getAll: () => Promise<{
+              origins?: string[]
+              permissions?: string[]
+            }>
+          }
+        }
+      }
+    ).chrome?.permissions
+
+    return runtime
+      ? runtime.getAll()
+      : undefined
+  })
+  expect(grantedPermissions?.permissions).toContain('storage')
+  expect(grantedPermissions?.origins ?? []).toEqual([])
 })
 
 test('在窄屏设置面板中管理焦点且不产生横向溢出', async ({ extensionContext }) => {
@@ -137,6 +158,11 @@ test('在窄屏设置面板中管理焦点且不产生横向溢出', async ({ ex
   const closeSettings = page.getByRole('button', { name: '关闭设置' })
   await expect(dialog).toBeVisible()
   await expect(closeSettings).toBeFocused()
+  await expect(dialog.getByRole('heading', { name: '跨设备同步' })).toBeVisible()
+  await expect(dialog.getByLabel('WebDAV 目录地址')).toBeVisible()
+  await expect(dialog.getByLabel('用户名')).toBeVisible()
+  await expect(dialog.getByLabel('密码')).toBeVisible()
+  await expect(dialog).toContainText('建议使用应用专用密码')
 
   const panelBox = await dialog.boundingBox()
   expect(panelBox).not.toBeNull()

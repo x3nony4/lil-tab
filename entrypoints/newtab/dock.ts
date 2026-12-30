@@ -1,6 +1,7 @@
 import type { DockItemIcon } from './dock-icon'
 
 import { isStoredDockItemIcon } from './dock-icon'
+import { hasWildcardHostname } from './origin-permissions'
 import { hasOnlyKeys, isRecord } from './validation'
 
 export const DOCK_ITEM_NAME_MAX_LENGTH = 60
@@ -144,6 +145,32 @@ export function isStoredDockItem(value: unknown): value is DockItem {
     && (!hasIcon || isStoredDockItemIcon(value.icon))
 }
 
+export function parseStoredDockItems(raw: unknown): DockItem[] | undefined {
+  if (
+    !Array.isArray(raw)
+    || raw.length > DOCK_ITEM_LIMIT
+    || !raw.every(isStoredDockItem)
+    || new Set(raw.map(item => item.id)).size !== raw.length
+  ) {
+    return undefined
+  }
+
+  return raw.map(item => ({
+    id: item.id,
+    name: item.name,
+    url: item.url,
+    ...(item.icon
+      ? {
+          icon: {
+            source: item.icon.source,
+            mediaType: item.icon.mediaType,
+            data: item.icon.data,
+          },
+        }
+      : {}),
+  }))
+}
+
 export function getDockItemInitial(name: string, locale: string): string {
   const normalizedName = name.trim()
   if (!normalizedName) {
@@ -192,8 +219,4 @@ function parseHttpUrl(value: string): URL | undefined {
 
 function isValidDockItemId(value: unknown): value is string {
   return typeof value === 'string' && DOCK_ITEM_ID_PATTERN.test(value)
-}
-
-function hasWildcardHostname(hostname: string): boolean {
-  return hostname.includes('*') || /%2a/i.test(hostname)
 }

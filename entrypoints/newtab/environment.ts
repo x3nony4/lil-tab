@@ -1,7 +1,15 @@
 import type { LocalConfig, Theme } from './config'
 import type { DockItemIcon } from './dock-icon'
-
 import type { NewTabMessageKey } from './messages'
+
+import type {
+  WebDavConnectionInput,
+} from './portable-config'
+import type {
+  WebDavReadResult,
+  WebDavWriteRequest,
+  WebDavWriteResult,
+} from './webdav-client'
 
 import { browser } from 'wxt/browser'
 import {
@@ -14,6 +22,8 @@ import {
   fetchDockSiteIcon as fetchSiteIcon,
   getDockOriginPermissionPattern,
 } from './dock-network'
+import { getWebDavOriginPermissionPattern } from './portable-config'
+import { createWebDavClient } from './webdav-client'
 
 export type { Theme } from './config'
 export type { NewTabMessageKey } from './messages'
@@ -34,6 +44,9 @@ export interface NewTabEnvironment {
   getSystemTheme: () => Theme
   createId: () => string
   requestDockOriginPermission: (url: string) => Promise<boolean>
+  requestWebDavOriginPermission: (directoryUrl: string) => Promise<boolean>
+  readWebDavConfig: (connection: WebDavConnectionInput) => Promise<WebDavReadResult>
+  writeWebDavConfig: (request: WebDavWriteRequest) => Promise<WebDavWriteResult>
   fetchDockPageTitle: (url: string) => Promise<string>
   fetchDockSiteIcon: (url: string) => Promise<DockItemIcon>
   prepareDockIconUpload: (file: File) => Promise<DockItemIcon>
@@ -47,6 +60,21 @@ const LOCAL_CONFIG_KEY = 'lil-tab:local-config'
 const LOCAL_CONFIG_LOCK = 'lil-tab:local-config'
 
 export function createBrowserEnvironment(): NewTabEnvironment {
+  const webDavClient = createWebDavClient()
+  async function requestOriginPermission(pattern: string | undefined): Promise<boolean> {
+    if (!pattern) {
+      return false
+    }
+    try {
+      return await browser.permissions.request({
+        origins: [pattern],
+      })
+    }
+    catch {
+      return false
+    }
+  }
+
   return {
     now: () => new Date(),
     setInterval: (callback, delay) => {
@@ -59,20 +87,14 @@ export function createBrowserEnvironment(): NewTabEnvironment {
       ? 'dark'
       : 'light',
     createId: () => crypto.randomUUID(),
-    requestDockOriginPermission: async (url) => {
-      const pattern = getDockOriginPermissionPattern(url)
-      if (!pattern) {
-        return false
-      }
-      try {
-        return await browser.permissions.request({
-          origins: [pattern],
-        })
-      }
-      catch {
-        return false
-      }
-    },
+    requestDockOriginPermission: url => requestOriginPermission(
+      getDockOriginPermissionPattern(url),
+    ),
+    requestWebDavOriginPermission: directoryUrl => requestOriginPermission(
+      getWebDavOriginPermissionPattern(directoryUrl),
+    ),
+    readWebDavConfig: connection => webDavClient.readConfig(connection),
+    writeWebDavConfig: request => webDavClient.writeConfig(request),
     fetchDockPageTitle: url => fetchPageTitle(url),
     fetchDockSiteIcon: url => fetchSiteIcon(url),
     prepareDockIconUpload: async (file) => {

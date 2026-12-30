@@ -12,6 +12,13 @@ import type {
   Theme,
 } from './environment'
 import type {
+  LocalSyncBaseline,
+  LocalSyncConfig,
+  LocalSyncConnection,
+  PortableConfig,
+  WebDavConnectionSaveResult,
+} from './portable-config'
+import type {
   CustomSearchEngine,
   CustomSearchEngineDraft,
   CustomSearchEngineId,
@@ -27,6 +34,10 @@ import {
   removeDockItem,
   replaceDockItem,
 } from './dock-mutations'
+import {
+  arePortableConfigsEqual,
+  createPortableConfig,
+} from './portable-config'
 import {
   createCustomSearchEngine,
   DEFAULT_SEARCH_ENGINE_ID,
@@ -62,6 +73,7 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
   const selectedEngine = ref<SearchEngineId>(DEFAULT_SEARCH_ENGINE_ID)
   const dockEnabled = ref(false)
   const dockItems = ref<DockItem[]>([])
+  const sync = ref<LocalSyncConfig>()
   const configStatus = ref<ConfigStatus>('loading')
 
   let lastConfig: LocalConfig | undefined
@@ -76,6 +88,11 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
       : configStatus.value
   })
   const canEditConfig = computed(() => configStatus.value === 'ready')
+  const hasLocalPortableConfig = computed(() => {
+    return dockItems.value.length > 0
+      || customEngines.value.length > 0
+      || defaultEngine.value !== DEFAULT_SEARCH_ENGINE_ID
+  })
 
   onMounted(() => {
     stopWatching = environment.watchLocalConfig(handleExternalChange)
@@ -414,6 +431,122 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
     return true
   }
 
+  function capturePortableConfig(): PortableConfig {
+    return createPortableConfig({
+      defaultEngine: defaultEngine.value,
+      customEngines: customEngines.value,
+      dockItems: dockItems.value,
+    })
+  }
+
+  async function saveWebDavConnection(
+    connection: LocalSyncConnection,
+    baseline: LocalSyncBaseline,
+    portable?: PortableConfig,
+    expectedPortable?: PortableConfig,
+  ): Promise<WebDavConnectionSaveResult> {
+    let conflict = false
+    const saved = await persistConfigUpdateAndWait((config) => {
+      if (
+        config.sync
+        || (
+          expectedPortable
+          && !arePortableConfigsEqual(
+            toPortableConfig(config),
+            expectedPortable,
+          )
+        )
+      ) {
+        conflict = true
+        return undefined
+      }
+
+      return {
+        ...config,
+        ...(portable
+          ? {
+              search: {
+                defaultEngine: portable.search.defaultEngine,
+                customEngines: portable.search.customEngines,
+              },
+              dock: {
+                items: portable.dock.items,
+              },
+            }
+          : {}),
+        sync: {
+          connection: {
+            directoryUrl: connection.directoryUrl,
+            username: connection.username,
+            password: connection.password,
+            enabled: connection.enabled,
+          },
+          baseline: {
+            etag: baseline.etag,
+            checkedAt: baseline.checkedAt,
+          },
+        },
+      }
+    })
+    return conflict
+      ? 'conflict'
+      : saved
+        ? 'saved'
+        : 'failed'
+  }
+
+  async function setWebDavEnabled(enabled: boolean): Promise<boolean> {
+    if (!sync.value) {
+      return false
+    }
+
+    return persistConfigUpdateAndWait((config) => {
+      if (!config.sync) {
+        return undefined
+      }
+
+      return {
+        ...config,
+        sync: {
+          ...config.sync,
+          connection: {
+            ...config.sync.connection,
+            enabled,
+          },
+        },
+      }
+    })
+  }
+
+  async function disconnectWebDav(): Promise<boolean> {
+    if (!sync.value) {
+      return false
+    }
+
+    return persistConfigUpdateAndWait((config) => {
+      if (!config.sync) {
+        return undefined
+      }
+
+      const nextConfig = { ...config }
+      delete nextConfig.sync
+      return nextConfig
+    })
+  }
+
+  async function persistConfigUpdateAndWait(
+    update: (config: LocalConfig) => LocalConfig | undefined,
+  ): Promise<boolean> {
+    if (!canEditConfig.value) {
+      return false
+    }
+
+    const revision = beginConfigMutation()
+    const result = await requestUpdate(current => mergeUpdate(current, update))
+    finishUpdate(result, undefined, undefined, revision)
+    return result.status === 'written'
+  }
+
   function beginConfigMutation(): number {
     configStatus.value = 'saving'
     return externalChangeRevision
@@ -519,6 +652,7 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
     defaultEngine.value = config.search.defaultEngine
     dockEnabled.value = config.browser.dockEnabled
     dockItems.value = config.dock.items
+    sync.value = config.sync
 
     if (
       preferredSelection
@@ -556,20 +690,34 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
     changeDefaultEngine,
     changeDockEnabled,
     configIssue,
+    capturePortableConfig,
     customEngines,
     defaultEngine,
     deleteCustomSearchEngine,
     deleteDockItem,
+    disconnectWebDav,
     dockEnabled,
     dockItems,
+    hasLocalPortableConfig,
     reorderDockItem,
+    saveWebDavConnection,
     selectedEngine,
+    setWebDavEnabled,
+    sync,
     theme,
     toggleTheme,
     updateCustomSearchEngine,
     updateDockItem,
     updateTheme,
   }
+}
+
+function toPortableConfig(config: LocalConfig): PortableConfig {
+  return createPortableConfig({
+    defaultEngine: config.search.defaultEngine,
+    customEngines: config.search.customEngines,
+    dockItems: config.dock.items,
+  })
 }
 
 function isConfigFailure(value: unknown): value is ConfigFailureReason {
