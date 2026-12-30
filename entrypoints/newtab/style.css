@@ -57,7 +57,7 @@ body {
   min-height: 100vh;
 }
 
-:where(button, select):focus-visible {
+:where(a, button, input, select):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

@@ -1,4 +1,44 @@
+import type { Page } from '@playwright/test'
+import { createServer } from 'node:http'
 import { expect, test } from './fixtures'
+
+async function setDockEnabled(
+  page: Page,
+  enabled: boolean,
+  expectedCurrent?: boolean,
+) {
+  await page.getByRole('button', { name: '打开设置' }).click()
+  const settings = page.getByRole('dialog', { name: '设置' })
+  const toggle = settings.getByRole('switch', { name: '启用 Dock 栏' })
+  if (expectedCurrent === true) {
+    await expect(toggle).toBeChecked()
+  }
+  else if (expectedCurrent === false) {
+    await expect(toggle).not.toBeChecked()
+  }
+
+  if (enabled) {
+    await toggle.check()
+    await expect(toggle).toBeChecked()
+  }
+  else {
+    await toggle.uncheck()
+    await expect(toggle).not.toBeChecked()
+  }
+  await expect(toggle).toBeEnabled()
+  await settings.getByRole('button', { name: '关闭设置' }).click()
+  await expect(settings).toBeHidden()
+}
+
+async function addDockItem(page: Page, name: string, url: string) {
+  const dock = page.getByRole('region', { name: 'Dock 栏' })
+  await dock.getByRole('button', { name: '添加 Dock 项' }).click()
+  const dialog = page.getByRole('dialog', { name: '添加 Dock 项' })
+  await dialog.getByRole('textbox', { name: '名称' }).fill(name)
+  await dialog.getByRole('textbox', { name: '网址' }).fill(url)
+  await dialog.getByRole('button', { name: '保存' }).click()
+  await expect(dialog).toBeHidden()
+}
 
 test('覆盖浏览器的新标签页并显示正式名称', async ({ extensionContext }) => {
   const page = await extensionContext.newPage()
@@ -125,4 +165,310 @@ test('在提交前不联网并在提交后于当前标签页执行 Bing 搜索',
 
   expect(externalRequests).toEqual([expectedUrl])
   expect(extensionContext.pages()).toHaveLength(pagesBeforeSubmit)
+})
+
+test('在真实新标签页中完成 Dock 配置、排序与窄屏布局', async ({ extensionContext }) => {
+  const externalRequests: string[] = []
+  extensionContext.on('request', (request) => {
+    if (/^https?:\/\//.test(request.url())) {
+      externalRequests.push(request.url())
+    }
+  })
+
+  const page = await extensionContext.newPage()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('chrome://newtab/')
+  await expect(page).toHaveURL(/^chrome-extension:\/\//)
+  await expect(page.getByRole('heading', { name: '微页 - LilTab' })).toBeVisible()
+
+  const stableLocators = [
+    page.locator('main p').first(),
+    page.locator('time'),
+    page.getByRole('heading', { name: '微页 - LilTab' }),
+    page.getByRole('searchbox', { name: '搜索' }),
+  ]
+  const initialBoxes = await Promise.all(stableLocators.map(locator => locator.boundingBox()))
+  const expectMainPositionsUnchanged = async () => {
+    const currentBoxes = await Promise.all(stableLocators.map(locator => locator.boundingBox()))
+    currentBoxes.forEach((current, index) => {
+      const initial = initialBoxes[index]
+      if (!current || !initial) {
+        throw new Error('Expected the main content to remain visible')
+      }
+      expect(Math.abs(current.x - initial.x)).toBeLessThan(0.5)
+      expect(Math.abs(current.y - initial.y)).toBeLessThan(0.5)
+      expect(Math.abs(current.width - initial.width)).toBeLessThan(0.5)
+      expect(Math.abs(current.height - initial.height)).toBeLessThan(0.5)
+    })
+  }
+  await setDockEnabled(page, true, false)
+
+  const dock = page.getByRole('region', { name: 'Dock 栏' })
+  await expect(dock).toBeVisible()
+  await expect(dock.getByText('还没有 Dock 项')).toBeVisible()
+  const addDockItem = dock.getByRole('button', { name: '添加 Dock 项' })
+  await expect(addDockItem).toBeVisible()
+  await expectMainPositionsUnchanged()
+
+  await addDockItem.click()
+  let dialog = page.getByRole('dialog', { name: '添加 Dock 项' })
+  await dialog.getByRole('textbox', { name: '名称' }).fill('Broken')
+  await dialog.getByRole('textbox', { name: '网址' }).fill('ftp://example.com')
+  await dialog.getByRole('button', { name: '保存' }).click()
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('请输入以 http:// 或 https:// 开头的完整网址')
+
+  await dialog.getByRole('textbox', { name: '名称' }).fill('Docs')
+  await dialog.getByRole('textbox', { name: '网址' }).fill('https://example.com/docs')
+  await dialog.getByRole('button', { name: '保存' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(dock.getByRole('link', { name: 'Docs' })).toHaveAttribute(
+    'href',
+    'https://example.com/docs',
+  )
+  await expect(dock.getByText('还没有 Dock 项')).toBeHidden()
+
+  await addDockItem.click()
+  dialog = page.getByRole('dialog', { name: '添加 Dock 项' })
+  await dialog.getByRole('textbox', { name: '网址' }).fill('https://Example.org/path')
+  await dialog.getByRole('button', { name: '保存' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(dock.getByRole('link', { name: 'example.org' })).toBeVisible()
+
+  await dock.getByRole('button', { name: '编辑 Dock 项：Docs' }).click()
+  const editDialog = page.getByRole('dialog', { name: '编辑 Dock 项' })
+  await expect(editDialog.getByRole('textbox', { name: '名称' })).toHaveValue('Docs')
+  await expect(editDialog.getByRole('textbox', { name: '网址' })).toHaveValue('https://example.com/docs')
+  await editDialog.getByRole('textbox', { name: '名称' }).fill('Documentation')
+  await editDialog.getByRole('textbox', { name: '网址' }).fill('https://example.com/guide')
+  await editDialog.getByRole('button', { name: '保存' }).click()
+  await expect(editDialog).toBeHidden()
+  const documentationLink = dock.getByRole('link', { name: 'Documentation' })
+  await expect(documentationLink).toHaveAttribute('href', 'https://example.com/guide')
+  expect(await documentationLink.getAttribute('target')).toBeNull()
+
+  await dock.getByRole('button', { name: '后移：Documentation' }).click()
+  const dockLinkNames = () => {
+    return dock
+      .getByRole('link')
+      .evaluateAll(links => links.map(link => link.getAttribute('aria-label')))
+  }
+  await expect.poll(dockLinkNames).toEqual(['example.org', 'Documentation'])
+
+  await page.reload()
+  await expect(dock).toBeVisible()
+  await expect.poll(dockLinkNames).toEqual(['example.org', 'Documentation'])
+
+  const documentationItem = dock.locator('li').filter({ hasText: 'Documentation' })
+  const exampleItem = dock.locator('li').filter({ hasText: 'example.org' })
+  await documentationItem.locator('[draggable="true"]').dragTo(exampleItem)
+  await expect.poll(dockLinkNames).toEqual(['Documentation', 'example.org'])
+
+  await setDockEnabled(page, false)
+  await expect(dock).toBeHidden()
+  await expectMainPositionsUnchanged()
+  await setDockEnabled(page, true)
+  await expect(dock).toBeVisible()
+  await expectMainPositionsUnchanged()
+
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expect.poll(() => page.evaluate(() => {
+    return document.documentElement.scrollWidth > document.documentElement.clientWidth
+  })).toBe(false)
+  const itemsScroller = dock.locator('ul').locator('..')
+  await expect.poll(() => itemsScroller.evaluate((element) => {
+    return element.scrollWidth > element.clientWidth
+  })).toBe(true)
+  const addBox = await addDockItem.boundingBox()
+  const dockBox = await dock.boundingBox()
+  const searchBox = await page.getByRole('searchbox', { name: '搜索' }).boundingBox()
+  if (!addBox || !dockBox || !searchBox) {
+    throw new Error('Expected the Dock controls and search box to stay visible on narrow screens')
+  }
+  expect(addBox.x).toBeGreaterThanOrEqual(0)
+  expect(addBox.x + addBox.width).toBeLessThanOrEqual(320)
+  expect(addBox.y + addBox.height).toBeLessThanOrEqual(640)
+  expect(searchBox.y + searchBox.height).toBeLessThanOrEqual(dockBox.y)
+
+  for (let index = 0; index < 20; index += 1) {
+    await page.keyboard.press('Tab')
+    if (await documentationLink.evaluate(element => document.activeElement === element)) {
+      break
+    }
+  }
+  expect(await documentationLink.evaluate(element => document.activeElement === element)).toBe(true)
+  const focusOutline = await documentationLink.evaluate((element) => {
+    const style = getComputedStyle(element)
+    return {
+      style: style.outlineStyle,
+      width: Number.parseFloat(style.outlineWidth),
+    }
+  })
+  expect(focusOutline.style).not.toBe('none')
+  expect(focusOutline.width).toBeGreaterThan(0)
+
+  await page.getByRole('button', { name: '切换到深色模式' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await expect(dock).toBeVisible()
+  await expect.poll(() => page.evaluate(() => {
+    return document.documentElement.scrollWidth > document.documentElement.clientWidth
+  })).toBe(false)
+
+  const deleteExample = dock.getByRole('button', { name: '删除 Dock 项：example.org' })
+  await deleteExample.click()
+  let confirmation = page.getByRole('alertdialog', { name: '删除 Dock 项' })
+  await expect(confirmation).toBeVisible()
+  await confirmation.getByRole('button', { name: '取消' }).click()
+  await expect(confirmation).toBeHidden()
+  await expect(dock.getByRole('link', { name: 'example.org' })).toBeVisible()
+
+  await deleteExample.click()
+  confirmation = page.getByRole('alertdialog', { name: '删除 Dock 项' })
+  await confirmation.getByRole('button', { name: '确认删除' }).click()
+  await expect(confirmation).toBeHidden()
+  await expect(dock.getByRole('link', { name: 'example.org' })).toHaveCount(0)
+  await expect(documentationLink).toBeVisible()
+
+  const narrowStableLocators = [
+    page.locator('time'),
+    page.getByRole('heading', { name: '微页 - LilTab' }),
+    page.getByRole('searchbox', { name: '搜索' }),
+  ]
+  const narrowBoxes = await Promise.all(narrowStableLocators.map(locator => locator.boundingBox()))
+  await setDockEnabled(page, false)
+  await expect(dock).toBeHidden()
+  const boxesAfterToggle = await Promise.all(narrowStableLocators.map(locator => locator.boundingBox()))
+  boxesAfterToggle.forEach((current, index) => {
+    const initial = narrowBoxes[index]
+    if (!current || !initial) {
+      throw new Error('Expected the narrow main content to remain visible')
+    }
+    expect(Math.abs(current.x - initial.x)).toBeLessThan(0.5)
+    expect(Math.abs(current.y - initial.y)).toBeLessThan(0.5)
+  })
+  expect(externalRequests).toEqual([])
+
+  await setDockEnabled(page, true)
+  await expect(dock).toBeVisible()
+  await extensionContext.route('https://example.com/guide', route => route.fulfill({
+    status: 200,
+    contentType: 'text/html',
+    body: '<!doctype html><title>Dock target</title><h1>Dock target</h1>',
+  }))
+  const pagesBeforeActivation = extensionContext.pages().length
+  await documentationLink.click()
+  await expect(page).toHaveURL('https://example.com/guide')
+  expect(extensionContext.pages()).toHaveLength(pagesBeforeActivation)
+})
+
+test('Dock 锚点保留中键和修饰键新标签页行为并让左键在当前页导航', async ({ extensionContext }) => {
+  let serverDocumentLoads = 0
+  const pageBody = '<!doctype html><title>Dock anchor target</title><h1>Dock anchor target</h1>'
+  const server = createServer((request, response) => {
+    if (request.url === '/favicon.ico') {
+      response.writeHead(204, { 'cache-control': 'no-store' })
+      response.end()
+      return
+    }
+    if (request.url === '/anchor-target') {
+      serverDocumentLoads += 1
+    }
+    response.writeHead(200, {
+      'cache-control': 'no-store',
+      'content-type': 'text/html; charset=utf-8',
+    })
+    response.end(pageBody)
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+
+  try {
+    const address = server.address()
+    if (!address || typeof address === 'string') {
+      throw new Error('Expected a local mock server port')
+    }
+    const targetOrigin = `http://127.0.0.1:${address.port}`
+    const targetUrl = `${targetOrigin}/anchor-target`
+    let routedDocumentLoads = 0
+    const unexpectedExternalRequests: string[] = []
+    extensionContext.on('request', (request) => {
+      const url = request.url()
+      if (/^https?:\/\//.test(url) && !url.startsWith(targetOrigin)) {
+        unexpectedExternalRequests.push(url)
+      }
+    })
+    await extensionContext.route(`${targetOrigin}/**`, (route) => {
+      if (route.request().resourceType() === 'document') {
+        routedDocumentLoads += 1
+      }
+      if (new URL(route.request().url()).pathname === '/favicon.ico') {
+        return route.fulfill({ status: 204, body: '' })
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        headers: { 'cache-control': 'no-store' },
+        body: pageBody,
+      })
+    })
+
+    const page = await extensionContext.newPage()
+    await page.goto('chrome://newtab/')
+    await expect(page).toHaveURL(/^chrome-extension:\/\//)
+    await setDockEnabled(page, true)
+    await addDockItem(page, 'Anchor Target', targetUrl)
+
+    const dock = page.getByRole('region', { name: 'Dock 栏' })
+    const link = dock.getByRole('link', { name: 'Anchor Target' })
+    await expect(link).toHaveAttribute('href', targetUrl)
+
+    const currentUrl = page.url()
+    const pagesBeforeMiddleClick = new Set(extensionContext.pages())
+    await link.click({ button: 'middle' })
+    await expect.poll(() => {
+      return extensionContext.pages().filter(candidate => !pagesBeforeMiddleClick.has(candidate)).length
+    }).toBe(1)
+    const middleClickPage = extensionContext.pages().find(candidate => !pagesBeforeMiddleClick.has(candidate))
+    if (!middleClickPage) {
+      throw new Error('Expected middle click to open a new tab')
+    }
+    await expect(middleClickPage).toHaveURL(targetUrl)
+    await expect(page).toHaveURL(currentUrl)
+    await expect(page.getByRole('heading', { name: '微页 - LilTab' })).toBeVisible()
+    await middleClickPage.close()
+
+    const pagesBeforeModifierClick = new Set(extensionContext.pages())
+    await link.click({
+      modifiers: ['ControlOrMeta'],
+    })
+    await expect.poll(() => {
+      return extensionContext.pages().filter(candidate => !pagesBeforeModifierClick.has(candidate)).length
+    }).toBe(1)
+    const modifierClickPage = extensionContext.pages().find(candidate => !pagesBeforeModifierClick.has(candidate))
+    if (!modifierClickPage) {
+      throw new Error('Expected modifier click to open a new tab')
+    }
+    await expect(modifierClickPage).toHaveURL(targetUrl)
+    await expect(page).toHaveURL(currentUrl)
+    await expect(page.getByRole('heading', { name: '微页 - LilTab' })).toBeVisible()
+    await modifierClickPage.close()
+
+    const pagesBeforePlainClick = extensionContext.pages().length
+    await link.click()
+    await expect(page).toHaveURL(targetUrl)
+    expect(extensionContext.pages()).toHaveLength(pagesBeforePlainClick)
+    expect(routedDocumentLoads).toBeGreaterThanOrEqual(1)
+    expect(routedDocumentLoads + serverDocumentLoads).toBeGreaterThanOrEqual(3)
+    expect(unexpectedExternalRequests).toEqual([])
+  }
+  finally {
+    server.closeAllConnections()
+    await new Promise<void>((resolve, reject) => {
+      server.close(error => error
+        ? reject(error)
+        : resolve())
+    })
+  }
 })

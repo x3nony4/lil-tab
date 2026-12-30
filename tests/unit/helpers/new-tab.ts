@@ -8,28 +8,13 @@ import type { NewTabMessageKey } from '@/entrypoints/newtab/messages'
 import { mount } from '@vue/test-utils'
 
 import App from '@/entrypoints/newtab/App.vue'
+import localeMessages from '@/public/_locales/zh_CN/messages.json'
 
-export const testMessages: Record<NewTabMessageKey, string> = {
-  appearanceLabel: '外观',
-  closeSettings: '关闭设置',
-  configCorrupt: '本地配置已损坏，本次会话不会覆盖已有数据。',
-  configReadFailed: '本地配置暂时无法读取，本次会话不会覆盖已有数据。',
-  configSaveFailed: '本地配置保存失败，请稍后重试。',
-  configUnsupported: '本地配置版本不受支持，本次会话不会覆盖已有数据。',
-  defaultEngineLabel: '默认搜索引擎',
-  extensionDescription: '一个本地优先的浏览器新标签页扩展。',
-  extensionName: '微页 - LilTab',
-  openSettings: '打开设置',
-  pageTitle: '微页 - LilTab',
-  searchEngineLabel: '搜索引擎',
-  searchLabel: '搜索',
-  searchPlaceholder: '搜索网页',
-  settingsTitle: '设置',
-  themeDark: '深色',
-  themeLight: '浅色',
-  themeToDark: '切换到深色模式',
-  themeToLight: '切换到浅色模式',
-}
+let environmentSequence = 0
+
+export const testMessages = Object.fromEntries(
+  Object.entries(localeMessages).map(([key, value]) => [key, value.message]),
+) as Record<NewTabMessageKey, string>
 
 export interface LocalConfigHubOptions {
   failRead?: boolean
@@ -127,6 +112,8 @@ export function createTestEnvironment(
   hub: LocalConfigHub,
   systemTheme: Theme = 'light',
 ) {
+  const environmentId = ++environmentSequence
+  let itemSequence = 0
   let currentSystemTheme = systemTheme
   const appliedThemes: Theme[] = []
   const navigations: string[] = []
@@ -139,6 +126,7 @@ export function createTestEnvironment(
     getLocale: () => 'en-US',
     getMessage: key => testMessages[key],
     getSystemTheme: () => currentSystemTheme,
+    createId: () => `dock-${environmentId}-${++itemSequence}`,
     updateLocalConfig: update => hub.updateLocalConfig(update),
     watchLocalConfig: listener => hub.watchLocalConfig(listener),
     applyTheme: (theme) => {

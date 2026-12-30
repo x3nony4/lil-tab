@@ -2,12 +2,13 @@
 import type { Theme } from '../environment'
 
 import type { SearchEngineId } from '../search-engines'
-import { onMounted, ref } from 'vue'
+import { ref } from 'vue'
 
 import {
   BUILT_IN_SEARCH_ENGINES,
   isSearchEngineId,
 } from '../search-engines'
+import { useModalFocus } from '../use-modal-focus'
 
 const props = defineProps<{
   title: string
@@ -16,24 +17,25 @@ const props = defineProps<{
   lightLabel: string
   darkLabel: string
   defaultEngineLabel: string
+  dockLabel: string
+  dockHint: string
   disabled: boolean
   theme: Theme
   defaultEngine: SearchEngineId
+  dockEnabled: boolean
 }>()
 
 const emit = defineEmits<{
   close: []
   changeTheme: [theme: Theme]
   changeDefaultEngine: [engine: SearchEngineId]
+  changeDockEnabled: [enabled: boolean]
 }>()
 
 const titleId = 'settings-panel-title'
 const panel = ref<HTMLElement>()
 const closeButton = ref<HTMLButtonElement>()
-
-onMounted(() => {
-  closeButton.value?.focus()
-})
+const { onKeydown } = useModalFocus(panel, closeButton, () => emit('close'))
 
 function onEngineChange(event: Event) {
   const target = event.target
@@ -42,47 +44,11 @@ function onEngineChange(event: Event) {
   }
 }
 
-function onKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    emit('close')
-    return
+function onDockChange(event: Event) {
+  const target = event.target
+  if (target instanceof HTMLInputElement) {
+    emit('changeDockEnabled', target.checked)
   }
-
-  if (event.key !== 'Tab') {
-    return
-  }
-
-  const focusable = getFocusableElements()
-  const first = focusable[0]
-  const last = focusable.at(-1)
-
-  if (!first || !last) {
-    event.preventDefault()
-    panel.value?.focus()
-    return
-  }
-
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault()
-    last.focus()
-  }
-  else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault()
-    first.focus()
-  }
-}
-
-function getFocusableElements(): HTMLElement[] {
-  if (!panel.value) {
-    return []
-  }
-
-  return [
-    ...panel.value.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), select:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
-    ),
-  ].filter(element => !element.hasAttribute('hidden'))
 }
 </script>
 
@@ -178,6 +144,31 @@ function getFocusableElements(): HTMLElement[] {
             {{ engine.name }}
           </option>
         </select>
+      </section>
+
+      <section class="border-t border-line py-[18px]">
+        <div class="flex items-center justify-between gap-4">
+          <label
+            for="dock-enabled"
+            class="cursor-pointer text-[0.92rem] font-medium text-ink"
+          >
+            {{ props.dockLabel }}
+          </label>
+          <input
+            id="dock-enabled"
+            type="checkbox"
+            role="switch"
+            class="size-5 cursor-pointer accent-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
+            :aria-label="props.dockLabel"
+            aria-describedby="dock-enabled-hint"
+            :checked="props.dockEnabled"
+            :disabled="props.disabled"
+            @change="onDockChange"
+          >
+        </div>
+        <p id="dock-enabled-hint" class="mt-2 text-xs leading-normal text-muted">
+          {{ props.dockHint }}
+        </p>
       </section>
     </aside>
   </div>

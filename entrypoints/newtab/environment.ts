@@ -21,6 +21,7 @@ export interface NewTabEnvironment {
   getLocale: () => string
   getMessage: (key: NewTabMessageKey) => string
   getSystemTheme: () => Theme
+  createId: () => string
   updateLocalConfig: (update: LocalConfigUpdater) => Promise<LocalConfigUpdateResult>
   watchLocalConfig: (listener: (current: unknown) => void) => () => void
   applyTheme: (theme: Theme) => void
@@ -42,6 +43,7 @@ export function createBrowserEnvironment(): NewTabEnvironment {
     getSystemTheme: () => window.matchMedia('(prefers-color-scheme: dark)').matches
       ? 'dark'
       : 'light',
+    createId: () => crypto.randomUUID(),
     updateLocalConfig: async (update) => {
       const operation = async (): Promise<LocalConfigUpdateResult> => {
         let stored: Record<string, unknown>

@@ -1,7 +1,16 @@
 <script setup lang="ts">
+import type {
+  DockItem,
+  DockItemInput,
+  DockItemValidationError,
+  DockMessages,
+} from './dock'
 import type { NewTabEnvironment } from './environment'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppSettingsPanel from './components/AppSettingsPanel.vue'
+import DockBar from './components/DockBar.vue'
+import DockDeleteDialog from './components/DockDeleteDialog.vue'
+import DockItemDialog from './components/DockItemDialog.vue'
 import {
   buildSearchUrl,
   BUILT_IN_SEARCH_ENGINES,
@@ -19,16 +28,47 @@ const now = ref(props.environment.now())
 const query = ref('')
 const settingsOpen = ref(false)
 const settingsButton = ref<HTMLButtonElement>()
+const dockBar = ref<InstanceType<typeof DockBar>>()
+const deleteTrigger = ref<HTMLButtonElement>()
+const dockEditor = ref<
+  | { mode: 'add' }
+  | { mode: 'edit', item: DockItem }
+>()
+const pendingDockDeleteId = ref<string>()
 const {
+  addDockItem,
   canEditConfig,
   changeDefaultEngine,
+  changeDockEnabled,
   configIssue,
   defaultEngine,
+  deleteDockItem,
+  dockEnabled,
+  dockItems,
+  reorderDockItem,
   selectedEngine,
   theme,
   toggleTheme,
+  updateDockItem,
   updateTheme,
 } = useLocalConfig(props.environment, props.environment.getSystemTheme())
+const dockValidationMessages: Record<DockItemValidationError, string> = {
+  'name-too-long': props.environment.getMessage('dockNameTooLong'),
+  'url-invalid': props.environment.getMessage('dockUrlInvalid'),
+  'url-required': props.environment.getMessage('dockUrlRequired'),
+  'url-too-long': props.environment.getMessage('dockUrlTooLong'),
+}
+const dockMessages: DockMessages = {
+  label: props.environment.getMessage('dockLabel'),
+  empty: props.environment.getMessage('dockEmpty'),
+  add: props.environment.getMessage('addDockItem'),
+  edit: props.environment.getMessage('editDockItem'),
+  delete: props.environment.getMessage('deleteDockItem'),
+  moveEarlier: props.environment.getMessage('moveDockItemEarlier'),
+  moveLater: props.environment.getMessage('moveDockItemLater'),
+  drag: props.environment.getMessage('dragDockItem'),
+  limitReached: props.environment.getMessage('dockItemLimitReached'),
+}
 const dateFormatter = new Intl.DateTimeFormat(locale, {
   month: 'long',
   day: 'numeric',
@@ -50,6 +90,29 @@ const configIssueMessage = computed(() => {
   return configIssue.value
     ? props.environment.getMessage(configIssue.value)
     : ''
+})
+const dockEditorView = computed(() => {
+  if (!dockEditor.value) {
+    return undefined
+  }
+
+  const item = dockEditor.value.mode === 'edit'
+    ? dockEditor.value.item
+    : undefined
+  return {
+    key: item
+      ? `edit-${item.id}`
+      : 'add',
+    title: props.environment.getMessage(item ? 'editDockItem' : 'addDockItem'),
+    itemId: item?.id,
+    initialValue: {
+      name: item?.name ?? '',
+      url: item?.url ?? '',
+    },
+  }
+})
+const pendingDockDeleteItem = computed(() => {
+  return dockItems.value.find(item => item.id === pendingDockDeleteId.value)
 })
 
 let stopClock: (() => void) | undefined
@@ -87,6 +150,94 @@ async function closeSettings() {
   settingsOpen.value = false
   await nextTick()
   settingsButton.value?.focus()
+}
+
+function openDockEditor() {
+  dockEditor.value = { mode: 'add' }
+}
+
+function openEditDockEditor(item: DockItem) {
+  dockEditor.value = {
+    mode: 'edit',
+    item,
+  }
+}
+
+async function closeDockEditor(addedItemId?: string) {
+  const editedItemId = dockEditorView.value?.itemId
+  dockEditor.value = undefined
+  await nextTick()
+  if (editedItemId) {
+    if (dockBar.value?.focusEditButton(editedItemId)) {
+      return
+    }
+  }
+  else if (dockBar.value?.focusAddButton()) {
+    return
+  }
+
+  if (!addedItemId || !dockBar.value?.focusItemControl(addedItemId)) {
+    dockBar.value?.focusAddButton()
+  }
+}
+
+async function saveDockItem(input: DockItemInput) {
+  const editor = dockEditorView.value
+  if (!editor) {
+    return
+  }
+
+  const result = editor.itemId
+    ? await updateDockItem(editor.itemId, input)
+    : await addDockItem(input)
+  if (result.status !== 'invalid') {
+    await closeDockEditor(result.status === 'saved'
+      ? result.itemId
+      : undefined)
+  }
+}
+
+function requestDeleteDockItem(item: DockItem, trigger: HTMLButtonElement) {
+  pendingDockDeleteId.value = item.id
+  deleteTrigger.value = trigger
+}
+
+async function moveDockItem(itemId: string, targetIndex: number) {
+  const currentIndex = dockItems.value.findIndex(item => item.id === itemId)
+  if (
+    currentIndex < 0
+    || targetIndex < 0
+    || targetIndex === currentIndex
+  ) {
+    return
+  }
+
+  const direction = targetIndex > currentIndex
+    ? 'later'
+    : 'earlier'
+  const result = await reorderDockItem(itemId, targetIndex)
+  if (result.status === 'saved') {
+    await nextTick()
+    dockBar.value?.focusItemAfterMove(itemId, direction)
+  }
+}
+
+async function cancelDeleteDockItem() {
+  pendingDockDeleteId.value = undefined
+  await nextTick()
+  deleteTrigger.value?.focus()
+}
+
+async function confirmDeleteDockItem() {
+  const item = pendingDockDeleteItem.value
+  if (!item) {
+    return
+  }
+
+  await deleteDockItem(item.id)
+  pendingDockDeleteId.value = undefined
+  await nextTick()
+  dockBar.value?.focusAddButton()
 }
 </script>
 
@@ -154,7 +305,7 @@ async function closeSettings() {
       </button>
     </div>
 
-    <main class="grid min-h-screen grid-cols-[minmax(0,1fr)] place-items-center px-4 pt-[72px] pb-8 min-[641px]:px-6 min-[641px]:pt-[88px] min-[641px]:pb-12">
+    <main class="grid min-h-screen grid-cols-[minmax(0,1fr)] place-items-center px-4 pt-[72px] pb-[148px] min-[641px]:px-6 min-[641px]:pt-[88px] min-[641px]:pb-[160px]">
       <section class="w-full min-w-0 max-w-[720px] text-center">
         <p class="mb-3 text-sm font-semibold tracking-normal text-muted uppercase">
           {{ dateText }}
@@ -228,6 +379,49 @@ async function closeSettings() {
       </section>
     </main>
 
+    <DockBar
+      v-if="dockEnabled"
+      ref="dockBar"
+      :items="dockItems"
+      :disabled="!canEditConfig"
+      :locale="locale"
+      :messages="dockMessages"
+      @add="openDockEditor"
+      @edit="openEditDockEditor"
+      @delete="requestDeleteDockItem"
+      @move="moveDockItem"
+    />
+
+    <DockItemDialog
+      v-if="dockEditorView"
+      :key="dockEditorView.key"
+      :title="dockEditorView.title"
+      :close-label="environment.getMessage('cancel')"
+      :name-label="environment.getMessage('dockItemNameLabel')"
+      :name-placeholder="environment.getMessage('dockItemNamePlaceholder')"
+      :url-label="environment.getMessage('dockItemUrlLabel')"
+      :url-placeholder="environment.getMessage('dockItemUrlPlaceholder')"
+      :save-label="environment.getMessage('save')"
+      :cancel-label="environment.getMessage('cancel')"
+      :validation-messages="dockValidationMessages"
+      :initial-value="dockEditorView.initialValue"
+      :disabled="!canEditConfig"
+      @close="closeDockEditor"
+      @save="saveDockItem"
+    />
+
+    <DockDeleteDialog
+      v-if="pendingDockDeleteItem"
+      :title="environment.getMessage('deleteDockItem')"
+      :message="environment.getMessage('deleteDockItemConfirmation')"
+      :item-name="pendingDockDeleteItem.name"
+      :cancel-label="environment.getMessage('cancel')"
+      :confirm-label="environment.getMessage('confirmDeleteDockItem')"
+      :disabled="!canEditConfig"
+      @cancel="cancelDeleteDockItem"
+      @confirm="confirmDeleteDockItem"
+    />
+
     <AppSettingsPanel
       v-if="settingsOpen"
       :title="environment.getMessage('settingsTitle')"
@@ -236,12 +430,16 @@ async function closeSettings() {
       :light-label="environment.getMessage('themeLight')"
       :dark-label="environment.getMessage('themeDark')"
       :default-engine-label="environment.getMessage('defaultEngineLabel')"
+      :dock-label="environment.getMessage('enableDock')"
+      :dock-hint="environment.getMessage('dockBrowserOnly')"
       :disabled="!canEditConfig"
       :theme="theme"
       :default-engine="defaultEngine"
+      :dock-enabled="dockEnabled"
       @close="closeSettings"
       @change-theme="updateTheme"
       @change-default-engine="changeDefaultEngine"
+      @change-dock-enabled="changeDockEnabled"
     />
   </div>
 </template>
