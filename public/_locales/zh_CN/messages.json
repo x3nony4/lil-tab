@@ -1,11 +1,11 @@
 {
   "extensionName": {
-    "message": "新标签页"
+    "message": "微页 - LilTab"
   },
   "extensionDescription": {
     "message": "一个本地优先的浏览器新标签页扩展。"
   },
   "pageTitle": {
-    "message": "新标签页"
+    "message": "微页 - LilTab"
   }
 }

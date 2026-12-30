@@ -1,8 +1,8 @@
-# 新标签页
+# 微页 - LilTab
 
-![新标签页预览](docs/assets/newtab-preview.png)
+![微页 - LilTab 预览](docs/assets/lil-tab-preview.png)
 
-一个本地优先的浏览器新标签页扩展，首发支持 Chrome 与 Edge。当前仓库提供最小可用页面和完整的工程治理基线，尚未加入书签、搜索或第三方服务等业务功能。
+微页 - LilTab 是一个本地优先的浏览器新标签页扩展，首发支持 Chrome 与 Edge。当前仓库提供最小可用页面和完整的工程治理基线，尚未加入书签、搜索或第三方服务等业务功能。
 
 ## 技术栈
 
@@ -50,7 +50,8 @@ pnpm install
 - [版本、发布与 CHANGELOG](docs/standards/release.md)
 - [代码质量与测试](docs/standards/quality.md)
 - [安全与隐私](docs/standards/security.md)
-- [架构决策记录](docs/adr/0001-engineering-baseline.md)
+- [工程规范与技术基线](docs/adr/0001-engineering-baseline.md)
+- [项目正式名称](docs/adr/0002-project-name.md)
 
 ## 许可证
 
