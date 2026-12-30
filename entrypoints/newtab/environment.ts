@@ -1,8 +1,19 @@
 import type { LocalConfig, Theme } from './config'
+import type { DockItemIcon } from './dock-icon'
 
 import type { NewTabMessageKey } from './messages'
 
 import { browser } from 'wxt/browser'
+import {
+  DOCK_ICON_SOURCE_MAX_BYTES,
+  DockIconProcessingError,
+  prepareDockItemIcon,
+} from './dock-icon'
+import {
+  fetchDockPageTitle as fetchPageTitle,
+  fetchDockSiteIcon as fetchSiteIcon,
+  getDockOriginPermissionPattern,
+} from './dock-network'
 
 export type { Theme } from './config'
 export type { NewTabMessageKey } from './messages'
@@ -22,6 +33,10 @@ export interface NewTabEnvironment {
   getMessage: (key: NewTabMessageKey) => string
   getSystemTheme: () => Theme
   createId: () => string
+  requestDockOriginPermission: (url: string) => Promise<boolean>
+  fetchDockPageTitle: (url: string) => Promise<string>
+  fetchDockSiteIcon: (url: string) => Promise<DockItemIcon>
+  prepareDockIconUpload: (file: File) => Promise<DockItemIcon>
   updateLocalConfig: (update: LocalConfigUpdater) => Promise<LocalConfigUpdateResult>
   watchLocalConfig: (listener: (current: unknown) => void) => () => void
   applyTheme: (theme: Theme) => void
@@ -44,6 +59,29 @@ export function createBrowserEnvironment(): NewTabEnvironment {
       ? 'dark'
       : 'light',
     createId: () => crypto.randomUUID(),
+    requestDockOriginPermission: async (url) => {
+      const pattern = getDockOriginPermissionPattern(url)
+      if (!pattern) {
+        return false
+      }
+      try {
+        return await browser.permissions.request({
+          origins: [pattern],
+        })
+      }
+      catch {
+        return false
+      }
+    },
+    fetchDockPageTitle: url => fetchPageTitle(url),
+    fetchDockSiteIcon: url => fetchSiteIcon(url),
+    prepareDockIconUpload: async (file) => {
+      if (file.size > DOCK_ICON_SOURCE_MAX_BYTES) {
+        throw new DockIconProcessingError('source-too-large')
+      }
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      return prepareDockItemIcon(bytes, 'upload')
+    },
     updateLocalConfig: async (update) => {
       const operation = async (): Promise<LocalConfigUpdateResult> => {
         let stored: Record<string, unknown>

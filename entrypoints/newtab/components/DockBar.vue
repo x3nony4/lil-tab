@@ -7,6 +7,7 @@ import {
   getDockItemColor,
   getDockItemInitial,
 } from '../dock'
+import { getDockItemIconUrl } from '../dock-icon'
 
 const props = defineProps<{
   items: DockItem[]
@@ -226,7 +227,16 @@ defineExpose({
             :aria-label="item.name"
             :title="item.name"
           >
+            <img
+              v-if="item.icon"
+              class="size-9 shrink-0 rounded-lg object-cover"
+              :src="getDockItemIconUrl(item.icon)"
+              alt=""
+              aria-hidden="true"
+              draggable="false"
+            >
             <span
+              v-else
               class="grid size-9 shrink-0 place-items-center rounded-lg text-sm font-bold text-white"
               :style="{ backgroundColor: getDockItemColor(item.id) }"
               aria-hidden="true"

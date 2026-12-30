@@ -127,6 +127,14 @@ export function createTestEnvironment(
     getMessage: key => testMessages[key],
     getSystemTheme: () => currentSystemTheme,
     createId: () => `dock-${environmentId}-${++itemSequence}`,
+    requestDockOriginPermission: async () => true,
+    fetchDockPageTitle: async () => 'Fetched page title',
+    fetchDockSiteIcon: async () => {
+      throw new Error('Unexpected Dock site icon fetch')
+    },
+    prepareDockIconUpload: async () => {
+      throw new Error('Unexpected Dock icon upload')
+    },
     updateLocalConfig: update => hub.updateLocalConfig(update),
     watchLocalConfig: listener => hub.watchLocalConfig(listener),
     applyTheme: (theme) => {

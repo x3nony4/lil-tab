@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test'
+import { Buffer } from 'node:buffer'
 import { createServer } from 'node:http'
 import { expect, test } from './fixtures'
 
@@ -40,6 +41,46 @@ async function addDockItem(page: Page, name: string, url: string) {
   await expect(dialog).toBeHidden()
 }
 
+async function createRasterImageBase64(page: Page, mimeType: 'image/jpeg' | 'image/png' | 'image/webp') {
+  return page.evaluate(async (type) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 320
+    canvas.height = 320
+    const context = canvas.getContext('2d')
+    if (!context) {
+      throw new Error('Expected a 2D canvas context')
+    }
+
+    const image = context.createImageData(canvas.width, canvas.height)
+    let seed = 0x12345678
+    for (let offset = 0; offset < image.data.length; offset += 4) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      image.data[offset] = seed & 0xFF
+      image.data[offset + 1] = (seed >>> 8) & 0xFF
+      image.data[offset + 2] = (seed >>> 16) & 0xFF
+      image.data[offset + 3] = 0xFF
+    }
+    context.putImageData(image, 0, 0)
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((result) => {
+        if (result) {
+          resolve(result)
+        }
+        else {
+          reject(new Error(`Could not encode ${type}`))
+        }
+      }, type, 0.95)
+    })
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    let binary = ''
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
+    }
+    return btoa(binary)
+  }, mimeType)
+}
+
 test('覆盖浏览器的新标签页并显示正式名称', async ({ extensionContext }) => {
   const page = await extensionContext.newPage()
 
@@ -50,21 +91,31 @@ test('覆盖浏览器的新标签页并显示正式名称', async ({ extensionCo
   await expect(page.locator('time')).toBeVisible()
   await expect(page.getByRole('searchbox', { name: '搜索' })).toBeVisible()
 
-  const permissions = await page.evaluate(() => {
+  const manifestPermissions = await page.evaluate(() => {
     const runtime = (
       globalThis as typeof globalThis & {
         chrome?: {
           runtime?: {
-            getManifest: () => { permissions?: string[] }
+            getManifest: () => {
+              permissions?: string[]
+              optional_host_permissions?: string[]
+            }
           }
         }
       }
     ).chrome?.runtime
 
-    return runtime?.getManifest().permissions ?? []
+    const manifest = runtime?.getManifest()
+    return {
+      permissions: manifest?.permissions ?? [],
+      optionalHostPermissions: manifest?.optional_host_permissions ?? [],
+    }
   })
 
-  expect(permissions).toEqual(['storage'])
+  expect(manifestPermissions).toEqual({
+    permissions: ['storage'],
+    optionalHostPermissions: ['http://*/*', 'https://*/*'],
+  })
 })
 
 test('在窄屏设置面板中管理焦点且不产生横向溢出', async ({ extensionContext }) => {
@@ -369,6 +420,99 @@ test('在真实新标签页中完成 Dock 配置、排序与窄屏布局', async
   await documentationLink.click()
   await expect(page).toHaveURL('https://example.com/guide')
   expect(extensionContext.pages()).toHaveLength(pagesBeforeActivation)
+})
+
+test('在真实 Chrome 中本地压缩并持久化 PNG、JPEG 与静态 WebP 图标', async ({ extensionContext }) => {
+  const externalRequests: string[] = []
+  extensionContext.on('request', (request) => {
+    if (/^https?:\/\//.test(request.url())) {
+      externalRequests.push(request.url())
+    }
+  })
+
+  const page = await extensionContext.newPage()
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto('chrome://newtab/')
+  await expect(page).toHaveURL(/^chrome-extension:\/\//)
+  await setDockEnabled(page, true)
+  await page.getByRole('region', { name: 'Dock 栏' })
+    .getByRole('button', { name: '添加 Dock 项' })
+    .click()
+
+  const dialog = page.getByRole('dialog', { name: '添加 Dock 项' })
+  await dialog.getByRole('textbox', { name: '名称' }).fill('Local Icon')
+  await dialog.getByRole('textbox', { name: '网址' }).fill('https://local-icon.example/')
+  await expect.poll(() => page.evaluate(() => {
+    return document.documentElement.scrollWidth > document.documentElement.clientWidth
+  })).toBe(false)
+
+  const fileInput = dialog.locator('input[type="file"]')
+  const uploadButton = dialog.getByRole('button', { name: '上传图标' })
+  let previousSource = ''
+  const formats = [
+    ['PNG', 'image/png', 'icon.png'],
+    ['JPEG', 'image/jpeg', 'icon.jpg'],
+    ['WebP', 'image/webp', 'icon.webp'],
+  ] as const
+
+  for (const [label, mimeType, filename] of formats) {
+    const base64 = await createRasterImageBase64(page, mimeType)
+    const sourceBytes = Buffer.from(base64, 'base64')
+    expect(sourceBytes.length, `${label} source should require compression`).toBeGreaterThan(16 * 1024)
+
+    const upload = {
+      name: filename,
+      mimeType,
+      buffer: sourceBytes,
+    }
+    if (label === 'PNG') {
+      const [fileChooser] = await Promise.all([
+        page.waitForEvent('filechooser'),
+        uploadButton.click(),
+      ])
+      await fileChooser.setFiles(upload)
+    }
+    else {
+      await fileInput.setInputFiles(upload)
+    }
+    await expect(uploadButton).toBeEnabled()
+    const preview = dialog.locator('img').first()
+    await expect.poll(() => preview.getAttribute('src')).not.toBe(previousSource)
+
+    const source = await preview.getAttribute('src')
+    if (!source) {
+      throw new Error(`Expected a ${label} icon preview`)
+    }
+    const separator = source.indexOf(',')
+    expect(source.slice(0, separator)).toMatch(/^data:image\/(?:jpeg|png|webp);base64$/)
+    const finalBytes = Buffer.from(source.slice(separator + 1), 'base64')
+    expect(finalBytes.length, `${label} final icon should be at most 16 KiB`)
+      .toBeLessThanOrEqual(16 * 1024)
+    previousSource = source
+  }
+
+  await fileInput.setInputFiles({
+    name: 'icon.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><path /></svg>'),
+  })
+  await expect(dialog.getByRole('alert')).toContainText('不支持 SVG 图像')
+  await expect(dialog.locator('img').first()).toHaveAttribute('src', previousSource)
+  await expect.poll(() => page.evaluate(() => {
+    return document.documentElement.scrollWidth > document.documentElement.clientWidth
+  })).toBe(false)
+
+  await dialog.getByRole('button', { name: '保存' }).click()
+  await expect(dialog).toBeHidden()
+  const dock = page.getByRole('region', { name: 'Dock 栏' })
+  const dockIcon = dock.getByRole('link', { name: 'Local Icon' }).locator('img')
+  await expect(dockIcon).toHaveAttribute('src', previousSource)
+
+  await page.reload()
+  await expect(page).toHaveURL(/^chrome-extension:\/\//)
+  await expect(dock.getByRole('link', { name: 'Local Icon' }).locator('img'))
+    .toHaveAttribute('src', previousSource)
+  expect(externalRequests).toEqual([])
 })
 
 test('Dock 锚点保留中键和修饰键新标签页行为并让左键在当前页导航', async ({ extensionContext }) => {

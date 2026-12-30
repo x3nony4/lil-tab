@@ -60,6 +60,7 @@ const {
 } = useLocalConfig(props.environment, props.environment.getSystemTheme())
 const availableEngines = computed(() => getSearchEngines(customEngines.value))
 const dockValidationMessages: Record<DockItemValidationError, string> = {
+  'icon-invalid': props.environment.getMessage('dockIconInvalid'),
   'name-too-long': props.environment.getMessage('dockNameTooLong'),
   'url-invalid': props.environment.getMessage('dockUrlInvalid'),
   'url-required': props.environment.getMessage('dockUrlRequired'),
@@ -112,9 +113,13 @@ const dockEditorView = computed(() => {
       : 'add',
     title: props.environment.getMessage(item ? 'editDockItem' : 'addDockItem'),
     itemId: item?.id,
+    colorSeed: item?.id ?? 'new-dock-item',
     initialValue: {
       name: item?.name ?? '',
       url: item?.url ?? '',
+      ...(item?.icon
+        ? { icon: item.icon }
+        : {}),
     },
   }
 })
@@ -404,16 +409,31 @@ async function confirmDeleteDockItem() {
       v-if="dockEditorView"
       :key="dockEditorView.key"
       :title="dockEditorView.title"
+      :color-seed="dockEditorView.colorSeed"
+      :locale="locale"
       :close-label="environment.getMessage('cancel')"
       :name-label="environment.getMessage('dockItemNameLabel')"
       :name-placeholder="environment.getMessage('dockItemNamePlaceholder')"
+      :fetch-page-title-label="environment.getMessage('fetchDockPageTitle')"
+      :fetching-page-title-label="environment.getMessage('fetchingDockPageTitle')"
       :url-label="environment.getMessage('dockItemUrlLabel')"
       :url-placeholder="environment.getMessage('dockItemUrlPlaceholder')"
+      :icon-label="environment.getMessage('dockItemIconLabel')"
+      :upload-icon-label="environment.getMessage('uploadDockIcon')"
+      :processing-icon-label="environment.getMessage('processingDockIcon')"
+      :fetch-site-icon-label="environment.getMessage('fetchDockSiteIcon')"
+      :fetching-site-icon-label="environment.getMessage('fetchingDockSiteIcon')"
+      :icon-upload-failed-label="environment.getMessage('dockIconUploadFailed')"
+      :get-message="environment.getMessage"
       :save-label="environment.getMessage('save')"
       :cancel-label="environment.getMessage('cancel')"
       :validation-messages="dockValidationMessages"
       :initial-value="dockEditorView.initialValue"
       :disabled="!canEditConfig"
+      :request-origin-permission="environment.requestDockOriginPermission"
+      :fetch-page-title="environment.fetchDockPageTitle"
+      :fetch-site-icon="environment.fetchDockSiteIcon"
+      :prepare-icon-upload="environment.prepareDockIconUpload"
       @close="closeDockEditor"
       @save="saveDockItem"
     />

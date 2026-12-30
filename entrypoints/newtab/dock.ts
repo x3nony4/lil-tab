@@ -1,3 +1,6 @@
+import type { DockItemIcon } from './dock-icon'
+
+import { isStoredDockItemIcon } from './dock-icon'
 import { hasOnlyKeys, isRecord } from './validation'
 
 export const DOCK_ITEM_NAME_MAX_LENGTH = 60
@@ -20,11 +23,13 @@ export interface DockItem {
   id: string
   name: string
   url: string
+  icon?: DockItemIcon
 }
 
 export interface DockItemInput {
   name: string
   url: string
+  icon?: DockItemIcon
 }
 
 export interface DockMessages {
@@ -40,10 +45,20 @@ export interface DockMessages {
 }
 
 export type DockItemValidationError
-  = | 'name-too-long'
+  = | 'icon-invalid'
+    | 'name-too-long'
     | 'url-invalid'
     | 'url-required'
     | 'url-too-long'
+
+export type DockItemUrlValidationError
+  = | 'url-invalid'
+    | 'url-required'
+    | 'url-too-long'
+
+export type DockItemUrlValidationResult
+  = | { valid: true, value: string }
+    | { valid: false, error: DockItemUrlValidationError }
 
 export type DockItemValidationResult
   = | { valid: true, value: DockItemInput }
@@ -55,15 +70,48 @@ export function validateDockItemInput(input: DockItemInput): DockItemValidationR
     return { valid: false, error: 'name-too-long' }
   }
 
-  const rawUrl = input.url.trim()
-  if (!rawUrl) {
+  const urlResult = validateDockItemUrl(input.url)
+  if (!urlResult.valid) {
+    return urlResult
+  }
+  const normalizedUrl = urlResult.value
+  const parsedUrl = new URL(normalizedUrl)
+  const normalizedName = name || parsedUrl.hostname
+  if (Array.from(normalizedName).length > DOCK_ITEM_NAME_MAX_LENGTH) {
+    return { valid: false, error: 'name-too-long' }
+  }
+  if (input.icon !== undefined && !isStoredDockItemIcon(input.icon)) {
+    return { valid: false, error: 'icon-invalid' }
+  }
+
+  return {
+    valid: true,
+    value: {
+      name: normalizedName,
+      url: normalizedUrl,
+      ...(input.icon
+        ? {
+            icon: {
+              source: input.icon.source,
+              mediaType: input.icon.mediaType,
+              data: input.icon.data,
+            },
+          }
+        : {}),
+    },
+  }
+}
+
+export function validateDockItemUrl(rawUrl: string): DockItemUrlValidationResult {
+  const trimmedUrl = rawUrl.trim()
+  if (!trimmedUrl) {
     return { valid: false, error: 'url-required' }
   }
-  if (rawUrl.length > DOCK_ITEM_URL_MAX_LENGTH) {
+  if (trimmedUrl.length > DOCK_ITEM_URL_MAX_LENGTH) {
     return { valid: false, error: 'url-too-long' }
   }
 
-  const parsedUrl = parseHttpUrl(rawUrl)
+  const parsedUrl = parseHttpUrl(trimmedUrl)
   if (!parsedUrl) {
     return { valid: false, error: 'url-invalid' }
   }
@@ -72,22 +120,17 @@ export function validateDockItemInput(input: DockItemInput): DockItemValidationR
     return { valid: false, error: 'url-too-long' }
   }
 
-  const normalizedName = name || parsedUrl.hostname
-  if (Array.from(normalizedName).length > DOCK_ITEM_NAME_MAX_LENGTH) {
-    return { valid: false, error: 'name-too-long' }
-  }
-
-  return {
-    valid: true,
-    value: {
-      name: normalizedName,
-      url: normalizedUrl,
-    },
-  }
+  return { valid: true, value: normalizedUrl }
 }
 
 export function isStoredDockItem(value: unknown): value is DockItem {
-  if (!isRecord(value) || !hasOnlyKeys(value, ['id', 'name', 'url'])) {
+  if (!isRecord(value)) {
+    return false
+  }
+  const hasIcon = Object.hasOwn(value, 'icon')
+  if (!hasOnlyKeys(value, hasIcon
+    ? ['id', 'name', 'url', 'icon']
+    : ['id', 'name', 'url'])) {
     return false
   }
 
@@ -98,6 +141,7 @@ export function isStoredDockItem(value: unknown): value is DockItem {
     && typeof value.url === 'string'
     && value.url.length <= DOCK_ITEM_URL_MAX_LENGTH
     && parseHttpUrl(value.url)?.href === value.url
+    && (!hasIcon || isStoredDockItemIcon(value.icon))
 }
 
 export function getDockItemInitial(name: string, locale: string): string {
@@ -134,6 +178,7 @@ function parseHttpUrl(value: string): URL | undefined {
     const url = new URL(value)
     if (
       !url.hostname
+      || hasWildcardHostname(url.hostname)
       || (url.protocol !== 'http:' && url.protocol !== 'https:')
     ) {
       return undefined
@@ -147,4 +192,8 @@ function parseHttpUrl(value: string): URL | undefined {
 
 function isValidDockItemId(value: unknown): value is string {
   return typeof value === 'string' && DOCK_ITEM_ID_PATTERN.test(value)
+}
+
+function hasWildcardHostname(hostname: string): boolean {
+  return hostname.includes('*') || /%2a/i.test(hostname)
 }

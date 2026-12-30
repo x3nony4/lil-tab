@@ -3,25 +3,54 @@ import type {
   DockItemInput,
   DockItemValidationError,
 } from '../dock'
+import type {
+  DockIconProcessingErrorCode,
+  DockItemIcon,
+} from '../dock-icon'
+import type { NewTabMessageKey } from '../messages'
 import { computed, ref } from 'vue'
 
 import {
+  DOCK_ITEM_NAME_MAX_LENGTH,
+  getDockItemColor,
+  getDockItemInitial,
   validateDockItemInput,
+  validateDockItemUrl,
 } from '../dock'
+import {
+  DockIconProcessingError,
+  getDockItemIconUrl,
+  isStoredDockItemIcon,
+} from '../dock-icon'
 import { useModalFocus } from '../use-modal-focus'
 
 const props = defineProps<{
   title: string
+  colorSeed: string
+  locale: string
   closeLabel: string
   nameLabel: string
   namePlaceholder: string
+  fetchPageTitleLabel: string
+  fetchingPageTitleLabel: string
   urlLabel: string
   urlPlaceholder: string
+  iconLabel: string
+  uploadIconLabel: string
+  processingIconLabel: string
+  fetchSiteIconLabel: string
+  fetchingSiteIconLabel: string
+  iconUploadFailedLabel: string
+  getMessage: (key: NewTabMessageKey) => string
   saveLabel: string
   cancelLabel: string
   validationMessages: Record<DockItemValidationError, string>
   initialValue: DockItemInput
   disabled: boolean
+  requestOriginPermission: (url: string) => Promise<boolean>
+  fetchPageTitle: (url: string) => Promise<string>
+  fetchSiteIcon: (url: string) => Promise<DockItemIcon>
+  prepareIconUpload: (file: File) => Promise<DockItemIcon>
 }>()
 
 const emit = defineEmits<{
@@ -32,8 +61,15 @@ const emit = defineEmits<{
 const titleId = 'dock-item-dialog-title'
 const panel = ref<HTMLElement>()
 const nameInput = ref<HTMLInputElement>()
+const iconFileInput = ref<HTMLInputElement>()
 const name = ref(props.initialValue.name)
 const url = ref(props.initialValue.url)
+const workingIcon = ref<DockItemIcon | undefined>(props.initialValue.icon)
+const processingIcon = ref(false)
+const fetchingIcon = ref(false)
+const iconFeedback = ref('')
+const fetchingTitle = ref(false)
+const titleFeedback = ref('')
 const error = ref<DockItemValidationError>()
 const errorMessage = computed(() => {
   return error.value
@@ -41,6 +77,19 @@ const errorMessage = computed(() => {
     : ''
 })
 const { onKeydown } = useModalFocus(panel, nameInput, () => emit('close'))
+const iconErrorMessageKeys: Partial<Record<DockIconProcessingErrorCode, NewTabMessageKey>> = {
+  'animated': 'dockIconAnimatedRejected',
+  'output-too-large': 'dockIconTooLarge',
+  'source-too-large': 'dockIconSourceTooLarge',
+  'svg': 'dockIconSvgRejected',
+  'unsupported': 'dockIconUnsupported',
+}
+const iconPreviewUrl = computed(() => workingIcon.value
+  ? getDockItemIconUrl(workingIcon.value)
+  : undefined)
+const previewInitial = computed(() => getDockItemInitial(name.value, props.locale))
+const previewColor = computed(() => getDockItemColor(props.colorSeed))
+const iconBusy = computed(() => processingIcon.value || fetchingIcon.value)
 
 function onSubmit() {
   if (props.disabled) {
@@ -57,11 +106,174 @@ function onSubmit() {
   }
 
   error.value = undefined
-  emit('save', result.value)
+  emit('save', {
+    ...result.value,
+    ...(workingIcon.value
+      ? { icon: workingIcon.value }
+      : {}),
+  })
 }
 
 function clearError() {
   error.value = undefined
+}
+
+async function fetchPageTitle() {
+  const urlResult = validateDockItemUrl(url.value)
+  if (!urlResult.valid) {
+    error.value = urlResult.error
+    return
+  }
+
+  const requestedUrl = urlResult.value
+  error.value = undefined
+  titleFeedback.value = ''
+  fetchingTitle.value = true
+  try {
+    const granted = await requestOriginPermission(requestedUrl)
+    if (!granted) {
+      if (isCurrentDockUrl(requestedUrl)) {
+        titleFeedback.value = props.getMessage('dockPermissionDenied')
+      }
+      return
+    }
+    if (!isCurrentDockUrl(requestedUrl)) {
+      return
+    }
+
+    const fetchedTitle = await props.fetchPageTitle(requestedUrl)
+    const normalizedTitle = fetchedTitle.replace(/\s+/g, ' ').trim()
+    if (!normalizedTitle) {
+      throw new Error('Empty page title')
+    }
+
+    if (!isCurrentDockUrl(requestedUrl)) {
+      return
+    }
+
+    name.value = Array.from(normalizedTitle)
+      .slice(0, DOCK_ITEM_NAME_MAX_LENGTH)
+      .join('')
+    clearError()
+  }
+  catch {
+    if (isCurrentDockUrl(requestedUrl)) {
+      titleFeedback.value = props.getMessage('dockTitleFetchFailed')
+    }
+  }
+  finally {
+    fetchingTitle.value = false
+  }
+}
+
+function openIconPicker() {
+  if (!props.disabled && !iconBusy.value) {
+    iconFileInput.value?.click()
+  }
+}
+
+async function onIconFileChange(event: Event) {
+  const target = event.target
+  if (!(target instanceof HTMLInputElement)) {
+    return
+  }
+
+  const file = target.files?.[0]
+  target.value = ''
+  if (!file) {
+    return
+  }
+
+  processingIcon.value = true
+  iconFeedback.value = ''
+  try {
+    const icon = await props.prepareIconUpload(file)
+    const normalizedIcon = {
+      source: 'upload' as const,
+      mediaType: icon.mediaType,
+      data: icon.data,
+    }
+    if (!isStoredDockItemIcon(normalizedIcon)) {
+      throw new Error('Invalid processed Dock icon')
+    }
+    workingIcon.value = normalizedIcon
+  }
+  catch (error) {
+    iconFeedback.value = getIconProcessingError(error)
+  }
+  finally {
+    processingIcon.value = false
+  }
+}
+
+async function fetchSiteIcon() {
+  const urlResult = validateDockItemUrl(url.value)
+  if (!urlResult.valid) {
+    error.value = urlResult.error
+    return
+  }
+
+  const requestedUrl = urlResult.value
+  error.value = undefined
+  iconFeedback.value = ''
+  fetchingIcon.value = true
+  try {
+    const granted = await requestOriginPermission(requestedUrl)
+    if (!granted) {
+      if (isCurrentDockUrl(requestedUrl)) {
+        iconFeedback.value = props.getMessage('dockPermissionDenied')
+      }
+      return
+    }
+    if (!isCurrentDockUrl(requestedUrl)) {
+      return
+    }
+
+    const icon = await props.fetchSiteIcon(requestedUrl)
+    if (!isCurrentDockUrl(requestedUrl)) {
+      return
+    }
+    const normalizedIcon = {
+      source: 'website' as const,
+      mediaType: icon.mediaType,
+      data: icon.data,
+    }
+    if (!isStoredDockItemIcon(normalizedIcon)) {
+      throw new Error('Invalid fetched Dock icon')
+    }
+    workingIcon.value = normalizedIcon
+  }
+  catch {
+    if (isCurrentDockUrl(requestedUrl)) {
+      iconFeedback.value = props.getMessage('dockIconFetchFailed')
+    }
+  }
+  finally {
+    fetchingIcon.value = false
+  }
+}
+
+function getIconProcessingError(error: unknown): string {
+  if (!(error instanceof DockIconProcessingError)) {
+    return props.iconUploadFailedLabel
+  }
+
+  const key = iconErrorMessageKeys[error.code] ?? 'dockIconUploadFailed'
+  return props.getMessage(key)
+}
+
+function isCurrentDockUrl(requestedUrl: string): boolean {
+  const latestUrl = validateDockItemUrl(url.value)
+  return latestUrl.valid && latestUrl.value === requestedUrl
+}
+
+async function requestOriginPermission(requestedUrl: string): Promise<boolean> {
+  try {
+    return await props.requestOriginPermission(requestedUrl)
+  }
+  catch {
+    return false
+  }
 }
 </script>
 
@@ -106,9 +318,19 @@ function clearError() {
 
       <form class="space-y-4" novalidate @submit.prevent="onSubmit">
         <div>
-          <label for="dock-item-name" class="mb-2 block text-sm font-medium text-ink">
-            {{ props.nameLabel }}
-          </label>
+          <div class="mb-2 flex items-center justify-between gap-2">
+            <label for="dock-item-name" class="block text-sm font-medium text-ink">
+              {{ props.nameLabel }}
+            </label>
+            <button
+              class="h-8 cursor-pointer rounded-md border border-line bg-surface px-2.5 text-xs font-medium text-ink hover:bg-soft disabled:cursor-not-allowed disabled:opacity-50"
+              type="button"
+              :disabled="props.disabled || fetchingTitle"
+              @click="fetchPageTitle"
+            >
+              {{ fetchingTitle ? props.fetchingPageTitleLabel : props.fetchPageTitleLabel }}
+            </button>
+          </div>
           <input
             id="dock-item-name"
             ref="nameInput"
@@ -124,6 +346,13 @@ function clearError() {
             autocomplete="off"
             @input="clearError"
           >
+          <p
+            v-if="titleFeedback"
+            class="mt-2 mb-0 text-sm text-ink"
+            role="status"
+          >
+            {{ titleFeedback }}
+          </p>
         </div>
 
         <div>
@@ -146,6 +375,63 @@ function clearError() {
             spellcheck="false"
             @input="clearError"
           >
+        </div>
+
+        <div class="rounded-md border border-line bg-soft p-3">
+          <p class="mt-0 mb-2 text-sm font-medium text-ink">
+            {{ props.iconLabel }}
+          </p>
+          <div class="flex flex-wrap items-center gap-3">
+            <span
+              class="grid size-12 shrink-0 place-items-center overflow-hidden rounded-lg bg-surface text-base font-bold text-white"
+              :style="{ backgroundColor: previewColor }"
+              aria-hidden="true"
+            >
+              <img
+                v-if="iconPreviewUrl"
+                class="size-full object-cover"
+                :src="iconPreviewUrl"
+                alt=""
+              >
+              <template v-else>
+                {{ previewInitial }}
+              </template>
+            </span>
+            <input
+              ref="iconFileInput"
+              class="hidden"
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              hidden
+              aria-hidden="true"
+              tabindex="-1"
+              :disabled="props.disabled || iconBusy"
+              @change="onIconFileChange"
+            >
+            <button
+              class="h-9 cursor-pointer rounded-md border border-line bg-surface px-3 text-sm font-medium text-ink hover:bg-soft disabled:cursor-not-allowed disabled:opacity-50"
+              type="button"
+              :disabled="props.disabled || iconBusy"
+              @click="openIconPicker"
+            >
+              {{ processingIcon ? props.processingIconLabel : props.uploadIconLabel }}
+            </button>
+            <button
+              class="h-9 cursor-pointer rounded-md border border-line bg-surface px-3 text-sm font-medium text-ink hover:bg-soft disabled:cursor-not-allowed disabled:opacity-50"
+              type="button"
+              :disabled="props.disabled || iconBusy"
+              @click="fetchSiteIcon"
+            >
+              {{ fetchingIcon ? props.fetchingSiteIconLabel : props.fetchSiteIconLabel }}
+            </button>
+          </div>
+          <p
+            v-if="iconFeedback"
+            class="mt-2 mb-0 text-sm text-ink"
+            role="alert"
+          >
+            {{ iconFeedback }}
+          </p>
         </div>
 
         <p

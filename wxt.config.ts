@@ -8,6 +8,7 @@ export default defineConfig({
     name: '__MSG_extensionName__',
     description: '__MSG_extensionDescription__',
     permissions: ['storage'],
+    optional_host_permissions: ['http://*/*', 'https://*/*'],
   },
   vite: () => ({
     plugins: [
