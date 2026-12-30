@@ -95,6 +95,16 @@ test('在窄屏设置面板中管理焦点且不产生横向溢出', async ({ ex
     return document.documentElement.scrollWidth > document.documentElement.clientWidth
   })).toBe(false)
 
+  const addEngine = page.getByRole('button', { name: '添加搜索引擎' })
+  await addEngine.click()
+  await expect(page.getByRole('form', { name: '自定义搜索引擎' })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => {
+    return document.documentElement.scrollWidth > document.documentElement.clientWidth
+  })).toBe(false)
+
+  await page.getByRole('button', { name: '取消' }).click()
+  await expect(addEngine).toBeFocused()
+
   await page.keyboard.press('Escape')
 
   await expect(dialog).toBeHidden()
@@ -471,4 +481,52 @@ test('Dock 锚点保留中键和修饰键新标签页行为并让左键在当前
         : resolve())
     })
   }
+})
+
+test('通过设置创建的自定义搜索引擎可以持久化并执行搜索', async ({ extensionContext }) => {
+  const externalRequests: string[] = []
+  extensionContext.on('request', (request) => {
+    if (/^https?:\/\//.test(request.url())) {
+      externalRequests.push(request.url())
+    }
+  })
+
+  const page = await extensionContext.newPage()
+  await page.goto('chrome://newtab/')
+  await expect(page).toHaveURL(/^chrome-extension:\/\//)
+
+  await page.getByRole('button', { name: '打开设置' }).click()
+  await page.getByRole('button', { name: '添加搜索引擎' }).click()
+  await page.getByLabel('名称').fill('文档搜索')
+  await page.getByLabel('搜索模板').fill('https://search.example/results?q={query}')
+  await page.getByRole('button', { name: '保存' }).click()
+
+  const openSettings = page.getByRole('button', { name: '打开设置' })
+  await expect(openSettings).toBeEnabled()
+  await expect(
+    page.getByRole('list', { name: '搜索引擎' }).getByText('文档搜索', { exact: true }),
+  ).toBeVisible()
+
+  await page.reload()
+  await expect(page).toHaveURL(/^chrome-extension:\/\//)
+  await expect(openSettings).toBeEnabled()
+  await expect(page.getByRole('combobox', { name: '搜索引擎' })).toContainText('文档搜索')
+
+  await page.getByRole('combobox', { name: '搜索引擎' }).selectOption({ label: '文档搜索' })
+  const searchInput = page.getByRole('searchbox', { name: '搜索' })
+  const expectedUrl = 'https://search.example/results?q=%E6%9C%AC%E5%9C%B0%20%E9%85%8D%E7%BD%AE'
+
+  await searchInput.fill('本地 配置')
+  expect(externalRequests).toEqual([])
+
+  await extensionContext.route('https://search.example/**', route => route.fulfill({
+    status: 200,
+    contentType: 'text/html',
+    body: '<!doctype html><title>Custom search result</title><h1>Search result</h1>',
+  }))
+
+  await searchInput.press('Enter')
+  await page.waitForURL(expectedUrl)
+
+  expect(externalRequests).toEqual([expectedUrl])
 })

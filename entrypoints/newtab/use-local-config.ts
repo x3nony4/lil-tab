@@ -11,9 +11,14 @@ import type {
   NewTabEnvironment,
   Theme,
 } from './environment'
-import type { SearchEngineId } from './search-engines'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import type {
+  CustomSearchEngine,
+  CustomSearchEngineDraft,
+  CustomSearchEngineId,
+  SearchEngineId,
+} from './search-engines'
 
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { createDefaultLocalConfig, parseLocalConfig } from './config'
 import { validateDockItemInput } from './dock'
 import {
@@ -22,7 +27,14 @@ import {
   removeDockItem,
   replaceDockItem,
 } from './dock-mutations'
-import { DEFAULT_SEARCH_ENGINE_ID } from './search-engines'
+import {
+  createCustomSearchEngine,
+  DEFAULT_SEARCH_ENGINE_ID,
+  isCustomSearchEngineId,
+  isSearchEngineId,
+  normalizeCustomSearchEngineDraft,
+  validateCustomSearchEngineDraft,
+} from './search-engines'
 
 export type ConfigIssue = 'configCorrupt' | 'configReadFailed' | 'configSaveFailed' | 'configUnsupported'
 export type ConfigStatus
@@ -41,8 +53,11 @@ export type DockItemMutationResult
     | { status: 'saved', itemId?: string }
     | { status: 'unavailable' }
 
+type ConfigFailureReason = 'invalid' | 'unsupported'
+
 export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Theme) {
   const theme = ref<Theme>(systemTheme)
+  const customEngines = ref<CustomSearchEngine[]>([])
   const defaultEngine = ref<SearchEngineId>(DEFAULT_SEARCH_ENGINE_ID)
   const selectedEngine = ref<SearchEngineId>(DEFAULT_SEARCH_ENGINE_ID)
   const dockEnabled = ref(false)
@@ -78,22 +93,22 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
     const result = await requestUpdate((current) => {
       const parsed = parseLocalConfig(current)
 
-      if (parsed.status === 'valid' && !parsed.migrated) {
+      if (parsed.status === 'valid') {
+        if (parsed.migrated) {
+          fallbackConfig = parsed.config
+          return {
+            status: 'written',
+            config: parsed.config,
+          }
+        }
+
         return {
           status: 'unchanged',
           config: parsed.config,
         }
       }
 
-      if (parsed.status === 'valid') {
-        fallbackConfig = parsed.config
-        return {
-          status: 'written',
-          config: parsed.config,
-        }
-      }
-
-      if (parsed.status === 'invalid' || parsed.status === 'unsupported') {
+      if (isConfigFailure(parsed.status)) {
         return {
           status: 'blocked',
           reason: parsed.status,
@@ -114,9 +129,7 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
     }
 
     if (result.status === 'blocked') {
-      configStatus.value = result.reason === 'invalid'
-        ? 'configCorrupt'
-        : 'configUnsupported'
+      configStatus.value = getBlockedConfigStatus(result.reason)
       return
     }
 
@@ -130,18 +143,13 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
   }
 
   function updateTheme(nextTheme: Theme) {
-    if (!canEditConfig.value) {
-      return
-    }
-
-    const revision = beginConfigMutation()
-    void requestUpdate(current => mergeUpdate(current, config => ({
+    persistConfigUpdate(config => ({
       ...config,
       appearance: {
         ...config.appearance,
         theme: nextTheme,
       },
-    }))).then(result => finishUpdate(result, undefined, undefined, revision))
+    }))
   }
 
   function toggleTheme() {
@@ -151,34 +159,103 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
   }
 
   function changeDefaultEngine(nextEngine: SearchEngineId) {
-    if (!canEditConfig.value) {
-      return
-    }
-
     const previousSelection = selectedEngine.value
-    const revision = beginConfigMutation()
-    void requestUpdate(current => mergeUpdate(current, config => ({
-      ...config,
-      search: {
-        ...config.search,
-        defaultEngine: nextEngine,
-      },
-    }))).then(result => finishUpdate(result, nextEngine, previousSelection, revision))
+    persistConfigUpdate((config) => {
+      if (!isSearchEngineId(nextEngine, config.search.customEngines)) {
+        return undefined
+      }
+
+      return {
+        ...config,
+        search: {
+          ...config.search,
+          defaultEngine: nextEngine,
+        },
+      }
+    }, nextEngine, previousSelection)
   }
 
   function changeDockEnabled(enabled: boolean) {
-    if (!canEditConfig.value) {
-      return
-    }
-
-    const revision = beginConfigMutation()
-    void requestUpdate(current => mergeUpdate(current, config => ({
+    persistConfigUpdate(config => ({
       ...config,
       browser: {
         ...config.browser,
         dockEnabled: enabled,
       },
-    }))).then(result => finishUpdate(result, undefined, undefined, revision))
+    }))
+  }
+
+  function addCustomSearchEngine(draft: CustomSearchEngineDraft) {
+    if (validateCustomSearchEngineDraft(draft).length > 0) {
+      return false
+    }
+
+    const normalizedDraft = normalizeCustomSearchEngineDraft(draft)
+    return persistConfigUpdate((config) => {
+      return {
+        ...config,
+        search: {
+          ...config.search,
+          customEngines: [
+            ...config.search.customEngines,
+            createCustomSearchEngine(normalizedDraft, config.search.customEngines),
+          ],
+        },
+      }
+    })
+  }
+
+  function updateCustomSearchEngine(id: CustomSearchEngineId, draft: CustomSearchEngineDraft) {
+    if (
+      !isCustomSearchEngineId(id)
+      || validateCustomSearchEngineDraft(draft).length > 0
+    ) {
+      return false
+    }
+
+    const normalizedDraft = normalizeCustomSearchEngineDraft(draft)
+    return persistConfigUpdate((config) => {
+      if (!config.search.customEngines.some(engine => engine.id === id)) {
+        return undefined
+      }
+
+      return {
+        ...config,
+        search: {
+          ...config.search,
+          customEngines: config.search.customEngines.map(engine => engine.id === id
+            ? {
+                ...engine,
+                ...normalizedDraft,
+              }
+            : engine),
+        },
+      }
+    })
+  }
+
+  function deleteCustomSearchEngine(id: CustomSearchEngineId) {
+    if (!isCustomSearchEngineId(id)) {
+      return false
+    }
+
+    return persistConfigUpdate((config) => {
+      if (!config.search.customEngines.some(engine => engine.id === id)) {
+        return undefined
+      }
+
+      const remainingEngines = config.search.customEngines.filter(engine => engine.id !== id)
+      return {
+        ...config,
+        search: {
+          ...config.search,
+          defaultEngine: config.search.defaultEngine === id
+            ? DEFAULT_SEARCH_ENGINE_ID
+            : config.search.defaultEngine,
+          customEngines: remainingEngines,
+        },
+      }
+    })
   }
 
   async function addDockItem(input: DockItemInput): Promise<DockItemMutationResult> {
@@ -276,20 +353,17 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
     limitReached: boolean
     result: LocalConfigUpdateResult
   } {
-    const parsed = parseLocalConfig(current)
-    if (parsed.status === 'invalid' || parsed.status === 'unsupported') {
+    const base = resolveMutableConfig(current)
+    if (isConfigFailure(base)) {
       return {
         limitReached: false,
         result: {
           status: 'blocked',
-          reason: parsed.status,
+          reason: base,
         },
       }
     }
 
-    const base = parsed.status === 'valid'
-      ? parsed.config
-      : lastConfig ?? createDefaultLocalConfig(theme.value)
     const items = updateItems(base.dock.items)
     if (items === 'limit') {
       return {
@@ -325,6 +399,21 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
     }
   }
 
+  function persistConfigUpdate(
+    update: (config: LocalConfig) => LocalConfig | undefined,
+    preferredSelection?: SearchEngineId,
+    previousSelection?: SearchEngineId,
+  ): boolean {
+    if (!canEditConfig.value) {
+      return false
+    }
+
+    const revision = beginConfigMutation()
+    void requestUpdate(current => mergeUpdate(current, update))
+      .then(result => finishUpdate(result, preferredSelection, previousSelection, revision))
+    return true
+  }
+
   function beginConfigMutation(): number {
     configStatus.value = 'saving'
     return externalChangeRevision
@@ -332,25 +421,42 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
 
   function mergeUpdate(
     current: unknown,
-    update: (config: LocalConfig) => LocalConfig,
+    update: (config: LocalConfig) => LocalConfig | undefined,
   ): LocalConfigUpdateResult {
-    const parsed = parseLocalConfig(current)
-
-    if (parsed.status === 'invalid' || parsed.status === 'unsupported') {
+    const base = resolveMutableConfig(current)
+    if (isConfigFailure(base)) {
       return {
         status: 'blocked',
-        reason: parsed.status,
+        reason: base,
       }
     }
 
-    const base = parsed.status === 'valid'
-      ? parsed.config
-      : lastConfig ?? createDefaultLocalConfig(theme.value)
+    const nextConfig = update(base)
+    if (!nextConfig) {
+      return {
+        status: 'unchanged',
+        config: base,
+      }
+    }
 
     return {
       status: 'written',
-      config: update(base),
+      config: nextConfig,
     }
+  }
+
+  function resolveMutableConfig(
+    current: unknown,
+  ): LocalConfig | ConfigFailureReason {
+    const parsed = parseLocalConfig(current)
+
+    if (isConfigFailure(parsed.status)) {
+      return parsed.status
+    }
+
+    return parsed.status === 'valid'
+      ? parsed.config
+      : lastConfig ?? createDefaultLocalConfig(theme.value)
   }
 
   function finishUpdate(
@@ -375,9 +481,7 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
     }
 
     if (result.status === 'blocked') {
-      configStatus.value = result.reason === 'invalid'
-        ? 'configCorrupt'
-        : 'configUnsupported'
+      configStatus.value = getBlockedConfigStatus(result.reason)
       return
     }
 
@@ -402,12 +506,8 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
       return
     }
 
-    if (parsed.status === 'invalid' || parsed.status === 'unsupported') {
-      if (configStatus.value !== 'saving') {
-        configStatus.value = parsed.status === 'invalid'
-          ? 'configCorrupt'
-          : 'configUnsupported'
-      }
+    if (isConfigFailure(parsed.status) && configStatus.value !== 'saving') {
+      configStatus.value = getBlockedConfigStatus(parsed.status)
     }
   }
 
@@ -415,14 +515,21 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
     const previousDefault = defaultEngine.value
     lastConfig = config
     theme.value = config.appearance.theme
+    customEngines.value = config.search.customEngines
     defaultEngine.value = config.search.defaultEngine
     dockEnabled.value = config.browser.dockEnabled
     dockItems.value = config.dock.items
 
-    if (preferredSelection) {
+    if (
+      preferredSelection
+      && isSearchEngineId(preferredSelection, config.search.customEngines)
+    ) {
       selectedEngine.value = preferredSelection
     }
-    else if (selectedEngine.value === previousDefault) {
+    else if (
+      selectedEngine.value === previousDefault
+      || !isSearchEngineId(selectedEngine.value, config.search.customEngines)
+    ) {
       selectedEngine.value = config.search.defaultEngine
     }
   }
@@ -443,12 +550,15 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
   }
 
   return {
+    addCustomSearchEngine,
     addDockItem,
     canEditConfig,
     changeDefaultEngine,
     changeDockEnabled,
     configIssue,
+    customEngines,
     defaultEngine,
+    deleteCustomSearchEngine,
     deleteDockItem,
     dockEnabled,
     dockItems,
@@ -456,7 +566,18 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
     selectedEngine,
     theme,
     toggleTheme,
+    updateCustomSearchEngine,
     updateDockItem,
     updateTheme,
   }
+}
+
+function isConfigFailure(value: unknown): value is ConfigFailureReason {
+  return value === 'invalid' || value === 'unsupported'
+}
+
+function getBlockedConfigStatus(reason: ConfigFailureReason): ConfigStatus {
+  return reason === 'invalid'
+    ? 'configCorrupt'
+    : 'configUnsupported'
 }

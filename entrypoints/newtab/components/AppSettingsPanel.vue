@@ -1,13 +1,8 @@
 <script setup lang="ts">
 import type { Theme } from '../environment'
 
-import type { SearchEngineId } from '../search-engines'
 import { ref } from 'vue'
 
-import {
-  BUILT_IN_SEARCH_ENGINES,
-  isSearchEngineId,
-} from '../search-engines'
 import { useModalFocus } from '../use-modal-focus'
 
 const props = defineProps<{
@@ -16,19 +11,16 @@ const props = defineProps<{
   appearanceLabel: string
   lightLabel: string
   darkLabel: string
-  defaultEngineLabel: string
   dockLabel: string
   dockHint: string
   disabled: boolean
   theme: Theme
-  defaultEngine: SearchEngineId
   dockEnabled: boolean
 }>()
 
 const emit = defineEmits<{
   close: []
   changeTheme: [theme: Theme]
-  changeDefaultEngine: [engine: SearchEngineId]
   changeDockEnabled: [enabled: boolean]
 }>()
 
@@ -36,13 +28,6 @@ const titleId = 'settings-panel-title'
 const panel = ref<HTMLElement>()
 const closeButton = ref<HTMLButtonElement>()
 const { onKeydown } = useModalFocus(panel, closeButton, () => emit('close'))
-
-function onEngineChange(event: Event) {
-  const target = event.target
-  if (target instanceof HTMLSelectElement && isSearchEngineId(target.value)) {
-    emit('changeDefaultEngine', target.value)
-  }
-}
 
 function onDockChange(event: Event) {
   const target = event.target
@@ -56,7 +41,7 @@ function onDockChange(event: Event) {
   <div class="fixed inset-0 z-10 flex justify-end bg-black/40" @click.self="emit('close')">
     <aside
       ref="panel"
-      class="h-full w-full max-w-[400px] overflow-y-auto border-l border-line bg-panel p-5 text-ink shadow-[0_18px_48px_var(--shadow-color)] min-[381px]:p-6"
+      class="h-full w-full max-w-[420px] overflow-y-auto border-l border-line bg-panel p-5 text-ink shadow-[0_18px_48px_var(--shadow-color)] min-[381px]:p-6"
       role="dialog"
       aria-modal="true"
       :aria-labelledby="titleId"
@@ -121,30 +106,7 @@ function onDockChange(event: Event) {
         </div>
       </section>
 
-      <section class="border-t border-line py-[18px]">
-        <label
-          for="default-search-engine"
-          class="mb-3 block text-[0.86rem] font-semibold tracking-normal text-muted"
-        >
-          {{ props.defaultEngineLabel }}
-        </label>
-        <select
-          id="default-search-engine"
-          class="h-[42px] w-full cursor-pointer rounded-md border border-line bg-canvas pr-8 pl-3 text-ink disabled:cursor-not-allowed disabled:opacity-50"
-          :aria-label="props.defaultEngineLabel"
-          :disabled="props.disabled"
-          :value="props.defaultEngine"
-          @change="onEngineChange"
-        >
-          <option
-            v-for="engine in BUILT_IN_SEARCH_ENGINES"
-            :key="engine.id"
-            :value="engine.id"
-          >
-            {{ engine.name }}
-          </option>
-        </select>
-      </section>
+      <slot name="search-settings" />
 
       <section class="border-t border-line py-[18px]">
         <div class="flex items-center justify-between gap-4">

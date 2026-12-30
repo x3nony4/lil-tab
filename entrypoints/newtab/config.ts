@@ -1,14 +1,22 @@
 import type { DockItem } from './dock'
-import type { SearchEngineId } from './search-engines'
+import type {
+  CustomSearchEngine,
+  CustomSearchEngineId,
+  SearchEngineId,
+} from './search-engines'
 
 import { DOCK_ITEM_LIMIT, isStoredDockItem } from './dock'
 import {
   DEFAULT_SEARCH_ENGINE_ID,
+  isBuiltInSearchEngineId,
+  isCustomSearchEngineId,
   isSearchEngineId,
+  validateCustomSearchEngineDraft,
 } from './search-engines'
 import { hasOnlyKeys, isRecord } from './validation'
 
 export const LOCAL_CONFIG_SCHEMA_VERSION = 2 as const
+const LEGACY_LOCAL_CONFIG_SCHEMA_VERSION = 1 as const
 
 export type Theme = 'dark' | 'light'
 
@@ -19,6 +27,7 @@ export interface LocalConfig {
   }
   search: {
     defaultEngine: SearchEngineId
+    customEngines: CustomSearchEngine[]
   }
   browser: {
     dockEnabled: boolean
@@ -32,22 +41,19 @@ export type LocalConfigParseResult
   = | { status: 'invalid' | 'missing' | 'unsupported' }
     | { status: 'valid', config: LocalConfig, migrated: boolean }
 
+interface ConfigEnvelope {
+  theme: Theme
+  search: Record<string, unknown>
+}
+
 export function createDefaultLocalConfig(theme: Theme): LocalConfig {
-  return {
-    schemaVersion: LOCAL_CONFIG_SCHEMA_VERSION,
-    appearance: {
-      theme,
-    },
-    search: {
-      defaultEngine: DEFAULT_SEARCH_ENGINE_ID,
-    },
-    browser: {
-      dockEnabled: false,
-    },
-    dock: {
-      items: [],
-    },
-  }
+  return createLocalConfig(
+    theme,
+    DEFAULT_SEARCH_ENGINE_ID,
+    [],
+    false,
+    [],
+  )
 }
 
 export function parseLocalConfig(raw: unknown): LocalConfigParseResult {
@@ -55,34 +61,12 @@ export function parseLocalConfig(raw: unknown): LocalConfigParseResult {
     return { status: 'missing' }
   }
 
-  if (!isRecord(raw)) {
+  if (!isRecord(raw) || !('schemaVersion' in raw)) {
     return { status: 'invalid' }
   }
 
-  if (!('schemaVersion' in raw)) {
-    return { status: 'invalid' }
-  }
-
-  if (raw.schemaVersion === 1) {
-    const legacy = parseLegacyConfig(raw)
-    if (!legacy) {
-      return { status: 'invalid' }
-    }
-
-    return {
-      status: 'valid',
-      config: {
-        ...legacy,
-        schemaVersion: LOCAL_CONFIG_SCHEMA_VERSION,
-        browser: {
-          dockEnabled: false,
-        },
-        dock: {
-          items: [],
-        },
-      },
-      migrated: true,
-    }
+  if (raw.schemaVersion === LEGACY_LOCAL_CONFIG_SCHEMA_VERSION) {
+    return parseLegacyLocalConfig(raw)
   }
 
   if (raw.schemaVersion !== LOCAL_CONFIG_SCHEMA_VERSION) {
@@ -93,77 +77,161 @@ export function parseLocalConfig(raw: unknown): LocalConfigParseResult {
     }
   }
 
+  const envelope = parseConfigEnvelope(raw, [
+    'schemaVersion',
+    'appearance',
+    'search',
+    'browser',
+    'dock',
+  ])
+  if (
+    !envelope
+    || !hasOnlyKeys(envelope.search, ['defaultEngine', 'customEngines'])
+    || !Array.isArray(envelope.search.customEngines)
+  ) {
+    return { status: 'invalid' }
+  }
+
+  const customEngines = parseCustomSearchEngines(envelope.search.customEngines)
+  if (
+    !customEngines
+    || !isSearchEngineId(envelope.search.defaultEngine, customEngines)
+  ) {
+    return { status: 'invalid' }
+  }
+
   const browser = raw.browser
   const dock = raw.dock
-  const base = parseAppearanceAndSearch(raw)
   if (
-    !hasOnlyKeys(raw, [
-      'schemaVersion',
-      'appearance',
-      'search',
-      'browser',
-      'dock',
-    ])
-    || !base
-    || !isRecord(browser)
-    || typeof browser.dockEnabled !== 'boolean'
+    !isRecord(browser)
     || !hasOnlyKeys(browser, ['dockEnabled'])
+    || typeof browser.dockEnabled !== 'boolean'
     || !isRecord(dock)
+    || !hasOnlyKeys(dock, ['items'])
     || !Array.isArray(dock.items)
     || dock.items.length > DOCK_ITEM_LIMIT
     || !dock.items.every(isStoredDockItem)
     || new Set(dock.items.map(item => item.id)).size !== dock.items.length
-    || !hasOnlyKeys(dock, ['items'])
   ) {
     return { status: 'invalid' }
   }
 
   return {
     status: 'valid',
-    config: {
-      schemaVersion: LOCAL_CONFIG_SCHEMA_VERSION,
-      ...base,
-      browser: {
-        dockEnabled: browser.dockEnabled,
-      },
-      dock: {
-        items: dock.items,
-      },
-    },
     migrated: false,
+    config: createLocalConfig(
+      envelope.theme,
+      envelope.search.defaultEngine,
+      customEngines,
+      browser.dockEnabled,
+      dock.items,
+    ),
   }
 }
 
-function parseLegacyConfig(raw: Record<string, unknown>): Pick<LocalConfig, 'appearance' | 'search'> | undefined {
-  if (!hasOnlyKeys(raw, ['schemaVersion', 'appearance', 'search'])) {
-    return undefined
+function parseLegacyLocalConfig(raw: Record<string, unknown>): LocalConfigParseResult {
+  const envelope = parseConfigEnvelope(raw, [
+    'schemaVersion',
+    'appearance',
+    'search',
+  ])
+  if (
+    !envelope
+    || !hasOnlyKeys(envelope.search, ['defaultEngine'])
+    || !isBuiltInSearchEngineId(envelope.search.defaultEngine)
+  ) {
+    return { status: 'invalid' }
   }
 
-  return parseAppearanceAndSearch(raw)
+  return {
+    status: 'valid',
+    migrated: true,
+    config: createLocalConfig(
+      envelope.theme,
+      envelope.search.defaultEngine,
+      [],
+      false,
+      [],
+    ),
+  }
 }
 
-function parseAppearanceAndSearch(
+function parseConfigEnvelope(
   raw: Record<string, unknown>,
-): Pick<LocalConfig, 'appearance' | 'search'> | undefined {
+  allowedKeys: readonly string[],
+): ConfigEnvelope | undefined {
   const appearance = raw.appearance
   const search = raw.search
   if (
-    !isRecord(appearance)
-    || !isTheme(appearance.theme)
+    !hasOnlyKeys(raw, allowedKeys)
+    || !isRecord(appearance)
     || !hasOnlyKeys(appearance, ['theme'])
+    || !isTheme(appearance.theme)
     || !isRecord(search)
-    || !isSearchEngineId(search.defaultEngine)
-    || !hasOnlyKeys(search, ['defaultEngine'])
   ) {
     return undefined
   }
 
   return {
+    theme: appearance.theme,
+    search,
+  }
+}
+
+function parseCustomSearchEngines(raw: unknown[]): CustomSearchEngine[] | undefined {
+  const customEngines: CustomSearchEngine[] = []
+  const seenIds = new Set<CustomSearchEngineId>()
+
+  for (const value of raw) {
+    if (
+      !isRecord(value)
+      || !hasOnlyKeys(value, ['id', 'name', 'searchTemplate'])
+      || !isCustomSearchEngineId(value.id)
+      || seenIds.has(value.id)
+      || typeof value.name !== 'string'
+      || typeof value.searchTemplate !== 'string'
+      || value.name !== value.name.trim()
+      || value.searchTemplate !== value.searchTemplate.trim()
+      || validateCustomSearchEngineDraft({
+        name: value.name,
+        searchTemplate: value.searchTemplate,
+      }).length > 0
+    ) {
+      return undefined
+    }
+
+    seenIds.add(value.id)
+    customEngines.push({
+      id: value.id,
+      name: value.name,
+      searchTemplate: value.searchTemplate,
+    })
+  }
+
+  return customEngines
+}
+
+function createLocalConfig(
+  theme: Theme,
+  defaultEngine: SearchEngineId,
+  customEngines: CustomSearchEngine[],
+  dockEnabled: boolean,
+  dockItems: DockItem[],
+): LocalConfig {
+  return {
+    schemaVersion: LOCAL_CONFIG_SCHEMA_VERSION,
     appearance: {
-      theme: appearance.theme,
+      theme,
     },
     search: {
-      defaultEngine: search.defaultEngine,
+      defaultEngine,
+      customEngines,
+    },
+    browser: {
+      dockEnabled,
+    },
+    dock: {
+      items: dockItems,
     },
   }
 }

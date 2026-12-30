@@ -6,15 +6,17 @@ import type {
   DockMessages,
 } from './dock'
 import type { NewTabEnvironment } from './environment'
+
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppSettingsPanel from './components/AppSettingsPanel.vue'
 import DockBar from './components/DockBar.vue'
 import DockDeleteDialog from './components/DockDeleteDialog.vue'
 import DockItemDialog from './components/DockItemDialog.vue'
+import SearchEngineSettings from './components/SearchEngineSettings.vue'
 import {
   buildSearchUrl,
-  BUILT_IN_SEARCH_ENGINES,
   getSearchEngine,
+  getSearchEngines,
 } from './search-engines'
 import { useLocalConfig } from './use-local-config'
 
@@ -36,12 +38,15 @@ const dockEditor = ref<
 >()
 const pendingDockDeleteId = ref<string>()
 const {
+  addCustomSearchEngine,
   addDockItem,
   canEditConfig,
   changeDefaultEngine,
   changeDockEnabled,
   configIssue,
+  customEngines,
   defaultEngine,
+  deleteCustomSearchEngine,
   deleteDockItem,
   dockEnabled,
   dockItems,
@@ -49,9 +54,11 @@ const {
   selectedEngine,
   theme,
   toggleTheme,
+  updateCustomSearchEngine,
   updateDockItem,
   updateTheme,
 } = useLocalConfig(props.environment, props.environment.getSystemTheme())
+const availableEngines = computed(() => getSearchEngines(customEngines.value))
 const dockValidationMessages: Record<DockItemValidationError, string> = {
   'name-too-long': props.environment.getMessage('dockNameTooLong'),
   'url-invalid': props.environment.getMessage('dockUrlInvalid'),
@@ -138,7 +145,7 @@ function submitSearch() {
   }
 
   props.environment.navigateTo(
-    buildSearchUrl(getSearchEngine(selectedEngine.value), keywords),
+    buildSearchUrl(getSearchEngine(selectedEngine.value, customEngines.value), keywords),
   )
 }
 
@@ -358,9 +365,10 @@ async function confirmDeleteDockItem() {
             v-model="selectedEngine"
             class="h-[38px] w-[92px] max-w-[38%] flex-[0_1_116px] cursor-pointer rounded-md border border-line bg-canvas pr-3.5 pl-2 text-ink min-[381px]:w-[104px] min-[641px]:w-[116px] min-[641px]:max-w-[40%] min-[641px]:pr-[22px] min-[641px]:pl-2.5"
             :aria-label="environment.getMessage('searchEngineLabel')"
+            :aria-description="environment.getMessage('searchEngineTemporaryDescription')"
           >
             <option
-              v-for="engine in BUILT_IN_SEARCH_ENGINES"
+              v-for="engine in availableEngines"
               :key="engine.id"
               :value="engine.id"
             >
@@ -429,17 +437,27 @@ async function confirmDeleteDockItem() {
       :appearance-label="environment.getMessage('appearanceLabel')"
       :light-label="environment.getMessage('themeLight')"
       :dark-label="environment.getMessage('themeDark')"
-      :default-engine-label="environment.getMessage('defaultEngineLabel')"
       :dock-label="environment.getMessage('enableDock')"
       :dock-hint="environment.getMessage('dockBrowserOnly')"
       :disabled="!canEditConfig"
       :theme="theme"
-      :default-engine="defaultEngine"
       :dock-enabled="dockEnabled"
       @close="closeSettings"
       @change-theme="updateTheme"
-      @change-default-engine="changeDefaultEngine"
       @change-dock-enabled="changeDockEnabled"
-    />
+    >
+      <template #search-settings>
+        <SearchEngineSettings
+          :disabled="!canEditConfig"
+          :default-engine="defaultEngine"
+          :custom-engines="customEngines"
+          :get-message="environment.getMessage"
+          @change-default-engine="changeDefaultEngine"
+          @add-custom-engine="addCustomSearchEngine"
+          @update-custom-engine="updateCustomSearchEngine"
+          @delete-custom-engine="deleteCustomSearchEngine"
+        />
+      </template>
+    </AppSettingsPanel>
   </div>
 </template>
