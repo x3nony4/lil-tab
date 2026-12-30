@@ -7,5 +7,437 @@
   },
   "pageTitle": {
     "message": "微页 - LilTab"
+  },
+  "searchLabel": {
+    "message": "搜索"
+  },
+  "searchPlaceholder": {
+    "message": "搜索网页"
+  },
+  "searchEngineLabel": {
+    "message": "搜索引擎"
+  },
+  "searchEngineTemporaryDescription": {
+    "message": "临时切换不会更改默认搜索引擎"
+  },
+  "themeToDark": {
+    "message": "切换到深色模式"
+  },
+  "themeToLight": {
+    "message": "切换到浅色模式"
+  },
+  "openSettings": {
+    "message": "打开设置"
+  },
+  "settingsTitle": {
+    "message": "设置"
+  },
+  "closeSettings": {
+    "message": "关闭设置"
+  },
+  "appearanceLabel": {
+    "message": "外观"
+  },
+  "themeLight": {
+    "message": "浅色"
+  },
+  "themeDark": {
+    "message": "深色"
+  },
+  "defaultEngineLabel": {
+    "message": "默认搜索引擎"
+  },
+  "searchEnginesLabel": {
+    "message": "搜索引擎"
+  },
+  "addSearchEngine": {
+    "message": "添加搜索引擎"
+  },
+  "editSearchEngine": {
+    "message": "编辑"
+  },
+  "deleteSearchEngine": {
+    "message": "删除"
+  },
+  "builtInSearchEngine": {
+    "message": "内置"
+  },
+  "customSearchEngine": {
+    "message": "自定义"
+  },
+  "defaultSearchEngineBadge": {
+    "message": "默认"
+  },
+  "customSearchEngineForm": {
+    "message": "自定义搜索引擎"
+  },
+  "addCustomEngineTitle": {
+    "message": "添加自定义搜索引擎"
+  },
+  "editCustomEngineTitle": {
+    "message": "编辑自定义搜索引擎"
+  },
+  "engineNameLabel": {
+    "message": "名称"
+  },
+  "searchTemplateLabel": {
+    "message": "搜索模板"
+  },
+  "searchTemplatePlaceholder": {
+    "message": "https://example.com/search?q={query}"
+  },
+  "saveSearchEngine": {
+    "message": "保存"
+  },
+  "cancel": {
+    "message": "取消"
+  },
+  "engineNameRequired": {
+    "message": "请输入搜索引擎名称。"
+  },
+  "engineTemplateRequired": {
+    "message": "请输入 HTTPS 搜索模板。"
+  },
+  "engineTemplatePlaceholder": {
+    "message": "搜索模板必须且只能包含一个 {query} 占位符。"
+  },
+  "engineTemplateHttps": {
+    "message": "搜索模板必须使用 HTTPS。"
+  },
+  "engineTemplateCredentials": {
+    "message": "搜索模板不能包含用户名或密码。"
+  },
+  "engineTemplateInvalid": {
+    "message": "请输入有效的 HTTPS 搜索模板。"
+  },
+  "dockLabel": {
+    "message": "Dock 栏"
+  },
+  "enableDock": {
+    "message": "启用 Dock 栏"
+  },
+  "dockBrowserOnly": {
+    "message": "仅保存在当前浏览器"
+  },
+  "dockEmpty": {
+    "message": "还没有 Dock 项"
+  },
+  "addDockItem": {
+    "message": "添加 Dock 项"
+  },
+  "editDockItem": {
+    "message": "编辑 Dock 项"
+  },
+  "deleteDockItem": {
+    "message": "删除 Dock 项"
+  },
+  "deleteDockItemConfirmation": {
+    "message": "删除后无法恢复。"
+  },
+  "confirmDeleteDockItem": {
+    "message": "确认删除"
+  },
+  "moveDockItemEarlier": {
+    "message": "前移"
+  },
+  "moveDockItemLater": {
+    "message": "后移"
+  },
+  "dragDockItem": {
+    "message": "拖动排序"
+  },
+  "dockItemLimitReached": {
+    "message": "已达到 64 个 Dock 项上限。"
+  },
+  "dockItemNameLabel": {
+    "message": "名称"
+  },
+  "dockItemNamePlaceholder": {
+    "message": "留空则使用域名"
+  },
+  "fetchDockPageTitle": {
+    "message": "获取页面标题"
+  },
+  "fetchingDockPageTitle": {
+    "message": "正在获取…"
+  },
+  "fetchDockSiteIcon": {
+    "message": "获取网站图标"
+  },
+  "fetchingDockSiteIcon": {
+    "message": "正在获取…"
+  },
+  "dockItemUrlLabel": {
+    "message": "网址"
+  },
+  "dockItemUrlPlaceholder": {
+    "message": "https://example.com"
+  },
+  "dockItemIconLabel": {
+    "message": "图标"
+  },
+  "uploadDockIcon": {
+    "message": "上传图标"
+  },
+  "processingDockIcon": {
+    "message": "正在处理…"
+  },
+  "dockIconUploadFailed": {
+    "message": "图标处理失败，已保留当前图标。"
+  },
+  "dockIconSvgRejected": {
+    "message": "不支持 SVG 图像，请使用 PNG、JPEG 或静态 WebP。"
+  },
+  "dockIconAnimatedRejected": {
+    "message": "不支持动画图像，请使用静态 PNG、JPEG 或 WebP。"
+  },
+  "dockIconTooLarge": {
+    "message": "图片无法压缩到 16 KiB 以内，请选择更小的图片。"
+  },
+  "dockIconSourceTooLarge": {
+    "message": "图片文件或分辨率超过本地处理上限，请选择不超过 32 MiB、6400 万像素的图片。"
+  },
+  "dockIconUnsupported": {
+    "message": "仅支持 PNG、JPEG 或静态 WebP 图片。"
+  },
+  "dockIconInvalid": {
+    "message": "图标数据无效，请重新选择图片。"
+  },
+  "dockPermissionDenied": {
+    "message": "未授予访问该网站来源的权限，已保留当前内容。"
+  },
+  "dockTitleFetchFailed": {
+    "message": "页面标题获取失败，已保留当前名称。"
+  },
+  "dockIconFetchFailed": {
+    "message": "网站图标获取失败，已保留当前图标。"
+  },
+  "save": {
+    "message": "保存"
+  },
+  "dockNameTooLong": {
+    "message": "名称不能超过 60 个字符。"
+  },
+  "dockUrlRequired": {
+    "message": "请输入网址。"
+  },
+  "dockUrlInvalid": {
+    "message": "请输入以 http:// 或 https:// 开头的完整网址。"
+  },
+  "dockUrlTooLong": {
+    "message": "网址不能超过 2048 个字符。"
+  },
+  "configCorrupt": {
+    "message": "本地配置已损坏，本次会话不会覆盖已有数据。"
+  },
+  "configUnsupported": {
+    "message": "本地配置版本不受支持，本次会话不会覆盖已有数据。"
+  },
+  "configReadFailed": {
+    "message": "本地配置暂时无法读取，本次会话不会覆盖已有数据。"
+  },
+  "configSaveFailed": {
+    "message": "本地配置保存失败，请稍后重试。"
+  },
+  "webDavSyncLabel": {
+    "message": "跨设备同步"
+  },
+  "webDavConnectionDescription": {
+    "message": "使用 HTTPS WebDAV 保存可移植配置。连接信息仅保存在当前浏览器。"
+  },
+  "webDavConnectionForm": {
+    "message": "WebDAV 连接"
+  },
+  "webDavDirectoryUrlLabel": {
+    "message": "WebDAV 目录地址"
+  },
+  "webDavDirectoryUrlPlaceholder": {
+    "message": "https://dav.example.com/lil-tab/"
+  },
+  "webDavUsernameLabel": {
+    "message": "用户名"
+  },
+  "webDavPasswordLabel": {
+    "message": "密码"
+  },
+  "webDavAppPasswordAdvice": {
+    "message": "建议使用应用专用密码。WebDAV 服务拥有者可以读取同步的 Dock 名称、网址、图标和搜索配置。"
+  },
+  "webDavConnect": {
+    "message": "连接"
+  },
+  "webDavConnecting": {
+    "message": "正在验证连接…"
+  },
+  "webDavUploading": {
+    "message": "正在上传本地配置…"
+  },
+  "webDavFetching": {
+    "message": "正在获取远端配置…"
+  },
+  "webDavSaving": {
+    "message": "正在保存连接…"
+  },
+  "webDavConnectedSummary": {
+    "message": "已连接 WebDAV"
+  },
+  "webDavEnabledLabel": {
+    "message": "启用同步"
+  },
+  "webDavEnabledHint": {
+    "message": "关闭同步会停止联网，并保留本地配置与连接信息。"
+  },
+  "webDavDisconnect": {
+    "message": "断开连接"
+  },
+  "webDavRemoteMissingConfirmation": {
+    "message": "远端尚未创建配置文件。确认后将创建固定文件并上传当前本地配置。"
+  },
+  "webDavConfirmCreate": {
+    "message": "创建并上传本地配置"
+  },
+  "webDavRemoteForEmptyLocal": {
+    "message": "当前本地没有可移植配置。远端存在有效配置，确认后将采用远端内容。"
+  },
+  "webDavLocalRemoteChoice": {
+    "message": "本地和远端都存在可移植配置。请明确选择上传本地配置或使用远端配置。"
+  },
+  "webDavUseRemote": {
+    "message": "使用远端配置"
+  },
+  "webDavUploadLocal": {
+    "message": "上传本地配置"
+  },
+  "webDavRemoteSummary": {
+    "message": "远端配置摘要"
+  },
+  "webDavDockItemCountSuffix": {
+    "message": "个 Dock 项"
+  },
+  "webDavCustomEngineCountSuffix": {
+    "message": "个自定义搜索引擎"
+  },
+  "webDavCancelPending": {
+    "message": "取消连接"
+  },
+  "webDavDirectoryUrlRequired": {
+    "message": "请输入 WebDAV 目录地址。"
+  },
+  "webDavDirectoryUrlInvalid": {
+    "message": "请输入不含凭据、查询参数、片段或通配符的 HTTPS WebDAV 目录地址。"
+  },
+  "webDavUsernameRequired": {
+    "message": "请输入用户名。"
+  },
+  "webDavUsernameInvalid": {
+    "message": "用户名无效或过长。"
+  },
+  "webDavPasswordRequired": {
+    "message": "请输入密码。"
+  },
+  "webDavPasswordInvalid": {
+    "message": "密码无效或过长。"
+  },
+  "webDavPermissionDenied": {
+    "message": "未授予访问该 WebDAV 来源的权限，连接未保存。"
+  },
+  "webDavAuthenticationFailed": {
+    "message": "WebDAV 认证失败，请检查用户名和应用专用密码。"
+  },
+  "webDavForbidden": {
+    "message": "WebDAV 服务拒绝访问该文件。"
+  },
+  "webDavNetworkFailed": {
+    "message": "网络不可用，WebDAV 请求未完成；本地配置仍可正常使用。"
+  },
+  "webDavTimeout": {
+    "message": "WebDAV 请求超时，当前操作未完成；本地配置仍可正常使用。"
+  },
+  "webDavInvalidJson": {
+    "message": "远端文件不是有效 JSON，已停止且不会覆盖。"
+  },
+  "webDavInvalidDocument": {
+    "message": "远端配置内容无效，已停止且不会覆盖。"
+  },
+  "webDavInvalidEtag": {
+    "message": "WebDAV 服务未返回有效的强 ETag，已停止且不会覆盖。"
+  },
+  "webDavUnsupportedFormat": {
+    "message": "远端配置格式不受支持，已停止且不会覆盖。"
+  },
+  "webDavUnsupportedEtag": {
+    "message": "WebDAV 服务仅返回弱 ETag，无法安全执行条件覆盖，已停止且不会覆盖。"
+  },
+  "webDavUnsupportedVersion": {
+    "message": "远端配置版本不受支持，已停止且不会覆盖。"
+  },
+  "webDavPreconditionFailed": {
+    "message": "远端配置已发生变化，已停止操作且不会覆盖。"
+  },
+  "webDavConflict": {
+    "message": "WebDAV 服务报告文件冲突，已停止操作。"
+  },
+  "webDavLocalChanged": {
+    "message": "本地配置已发生变化，请重新选择上传本地配置或使用远端配置。"
+  },
+  "webDavRemoteChanged": {
+    "message": "远端文件状态已变化，请重新连接后再选择。"
+  },
+  "webDavRemoteMissingAfterWrite": {
+    "message": "上传后远端文件已不存在，无法确认同步基线。"
+  },
+  "webDavServerFailed": {
+    "message": "WebDAV 服务返回错误，当前操作未完成。"
+  },
+  "webDavStorageFailed": {
+    "message": "无法保存本地同步状态，当前操作未完成。"
+  },
+  "webDavSyncPermissionDenied": {
+    "message": "未授予访问该 WebDAV 来源的权限，无法继续同步。"
+  },
+  "webDavStatusUnconfigured": {
+    "message": "尚未配置跨设备同步。"
+  },
+  "webDavStatusDisabled": {
+    "message": "跨设备同步已暂停，本地配置仍可正常使用。"
+  },
+  "webDavStatusPending": {
+    "message": "本地有尚未同步的更改，可手动重试。"
+  },
+  "webDavChecking": {
+    "message": "正在检查远端配置…"
+  },
+  "webDavStatusSuccess": {
+    "message": "最近一次同步检查已完成。"
+  },
+  "webDavSyncNow": {
+    "message": "立即同步"
+  },
+  "webDavConflictTitle": {
+    "message": "同步冲突"
+  },
+  "webDavConflictWarning": {
+    "message": "请选择保留本地版本或远端版本。未选择的版本将被替换，且无法恢复。"
+  },
+  "webDavLocalVersion": {
+    "message": "本地版本"
+  },
+  "webDavRemoteVersion": {
+    "message": "远端版本"
+  },
+  "webDavUseLocalVersion": {
+    "message": "使用本地版本覆盖远端"
+  },
+  "webDavUseRemoteVersion": {
+    "message": "使用远端版本覆盖本地"
+  },
+  "webDavRemoteMissingTitle": {
+    "message": "远端同步文件已不存在"
+  },
+  "webDavRemoteMissingDescription": {
+    "message": "远端文件此前已同步，但当前返回不存在。本地配置已保留，不会把远端缺失视为删除。"
+  },
+  "webDavRecreateRemote": {
+    "message": "重新创建远端文件"
   }
 }

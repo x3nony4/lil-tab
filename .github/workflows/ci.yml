@@ -55,8 +55,8 @@ jobs:
       - name: Build extension
         run: pnpm build
 
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
+      - name: Install Google Chrome
+        run: pnpm exec playwright install --with-deps chrome
 
       - name: Extension smoke test
         run: pnpm test:e2e
