@@ -17,6 +17,9 @@
   "searchEngineLabel": {
     "message": "搜索引擎"
   },
+  "searchEngineTemporaryDescription": {
+    "message": "临时切换不会更改默认搜索引擎"
+  },
   "themeToDark": {
     "message": "切换到深色模式"
   },
@@ -43,6 +46,69 @@
   },
   "defaultEngineLabel": {
     "message": "默认搜索引擎"
+  },
+  "searchEnginesLabel": {
+    "message": "搜索引擎"
+  },
+  "addSearchEngine": {
+    "message": "添加搜索引擎"
+  },
+  "editSearchEngine": {
+    "message": "编辑"
+  },
+  "deleteSearchEngine": {
+    "message": "删除"
+  },
+  "builtInSearchEngine": {
+    "message": "内置"
+  },
+  "customSearchEngine": {
+    "message": "自定义"
+  },
+  "defaultSearchEngineBadge": {
+    "message": "默认"
+  },
+  "customSearchEngineForm": {
+    "message": "自定义搜索引擎"
+  },
+  "addCustomEngineTitle": {
+    "message": "添加自定义搜索引擎"
+  },
+  "editCustomEngineTitle": {
+    "message": "编辑自定义搜索引擎"
+  },
+  "engineNameLabel": {
+    "message": "名称"
+  },
+  "searchTemplateLabel": {
+    "message": "搜索模板"
+  },
+  "searchTemplatePlaceholder": {
+    "message": "https://example.com/search?q={query}"
+  },
+  "saveSearchEngine": {
+    "message": "保存"
+  },
+  "cancel": {
+    "message": "取消"
+  },
+  "engineNameRequired": {
+    "message": "请输入搜索引擎名称。"
+  },
+  "engineTemplateRequired": {
+    "message": "请输入 HTTPS 搜索模板。"
+  },
+  "engineTemplatePlaceholder": {
+    "message": "搜索模板必须且只能包含一个 {query} 占位符。"
+  },
+  "engineTemplateHttps": {
+    "message": "搜索模板必须使用 HTTPS。"
+  },
+  "engineTemplateCredentials": {
+    "message": "搜索模板不能包含用户名或密码。"
+  },
+  "engineTemplateInvalid": {
+    "message": "请输入有效的 HTTPS 搜索模板。"
   },
   "configCorrupt": {
     "message": "本地配置已损坏，本次会话不会覆盖已有数据。"

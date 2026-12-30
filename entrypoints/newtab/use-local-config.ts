@@ -5,11 +5,23 @@ import type {
   NewTabEnvironment,
   Theme,
 } from './environment'
-import type { SearchEngineId } from './search-engines'
+import type {
+  CustomSearchEngine,
+  CustomSearchEngineDraft,
+  CustomSearchEngineId,
+  SearchEngineId,
+} from './search-engines'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import { createDefaultLocalConfig, parseLocalConfig } from './config'
-import { DEFAULT_SEARCH_ENGINE_ID } from './search-engines'
+import {
+  createCustomSearchEngine,
+  DEFAULT_SEARCH_ENGINE_ID,
+  isCustomSearchEngineId,
+  isSearchEngineId,
+  normalizeCustomSearchEngineDraft,
+  validateCustomSearchEngineDraft,
+} from './search-engines'
 
 export type ConfigIssue = 'configCorrupt' | 'configReadFailed' | 'configSaveFailed' | 'configUnsupported'
 export type ConfigStatus
@@ -23,6 +35,7 @@ export type ConfigStatus
 
 export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Theme) {
   const theme = ref<Theme>(systemTheme)
+  const customEngines = ref<CustomSearchEngine[]>([])
   const defaultEngine = ref<SearchEngineId>(DEFAULT_SEARCH_ENGINE_ID)
   const selectedEngine = ref<SearchEngineId>(DEFAULT_SEARCH_ENGINE_ID)
   const configStatus = ref<ConfigStatus>('loading')
@@ -56,6 +69,14 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
       const parsed = parseLocalConfig(current)
 
       if (parsed.status === 'valid') {
+        if (parsed.needsWrite) {
+          fallbackConfig = parsed.config
+          return {
+            status: 'written',
+            config: parsed.config,
+          }
+        }
+
         return {
           status: 'unchanged',
           config: parsed.config,
@@ -99,18 +120,13 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
   }
 
   function updateTheme(nextTheme: Theme) {
-    if (!canEditConfig.value) {
-      return
-    }
-
-    configStatus.value = 'saving'
-    void requestUpdate(current => mergeUpdate(current, config => ({
+    persistConfigUpdate(config => ({
       ...config,
       appearance: {
         ...config.appearance,
         theme: nextTheme,
       },
-    }))).then(result => finishUpdate(result))
+    }))
   }
 
   function toggleTheme() {
@@ -120,24 +136,113 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
   }
 
   function changeDefaultEngine(nextEngine: SearchEngineId) {
-    if (!canEditConfig.value) {
-      return
+    const previousSelection = selectedEngine.value
+    persistConfigUpdate((config) => {
+      if (!isSearchEngineId(nextEngine, config.search.customEngines)) {
+        return undefined
+      }
+
+      return {
+        ...config,
+        search: {
+          ...config.search,
+          defaultEngine: nextEngine,
+        },
+      }
+    }, nextEngine, previousSelection)
+  }
+
+  function addCustomSearchEngine(draft: CustomSearchEngineDraft) {
+    if (validateCustomSearchEngineDraft(draft).length > 0) {
+      return false
     }
 
-    const previousSelection = selectedEngine.value
+    const normalizedDraft = normalizeCustomSearchEngineDraft(draft)
+    return persistConfigUpdate((config) => {
+      return {
+        ...config,
+        search: {
+          ...config.search,
+          customEngines: [
+            ...config.search.customEngines,
+            createCustomSearchEngine(normalizedDraft, config.search.customEngines),
+          ],
+        },
+      }
+    })
+  }
+
+  function updateCustomSearchEngine(id: CustomSearchEngineId, draft: CustomSearchEngineDraft) {
+    if (
+      !isCustomSearchEngineId(id)
+      || validateCustomSearchEngineDraft(draft).length > 0
+    ) {
+      return false
+    }
+
+    const normalizedDraft = normalizeCustomSearchEngineDraft(draft)
+    return persistConfigUpdate((config) => {
+      if (!config.search.customEngines.some(engine => engine.id === id)) {
+        return undefined
+      }
+
+      return {
+        ...config,
+        search: {
+          ...config.search,
+          customEngines: config.search.customEngines.map(engine => engine.id === id
+            ? {
+                ...engine,
+                ...normalizedDraft,
+              }
+            : engine),
+        },
+      }
+    })
+  }
+
+  function deleteCustomSearchEngine(id: CustomSearchEngineId) {
+    if (!isCustomSearchEngineId(id)) {
+      return false
+    }
+
+    return persistConfigUpdate((config) => {
+      if (!config.search.customEngines.some(engine => engine.id === id)) {
+        return undefined
+      }
+
+      const remainingEngines = config.search.customEngines.filter(engine => engine.id !== id)
+      return {
+        ...config,
+        search: {
+          ...config.search,
+          defaultEngine: config.search.defaultEngine === id
+            ? DEFAULT_SEARCH_ENGINE_ID
+            : config.search.defaultEngine,
+          customEngines: remainingEngines,
+        },
+      }
+    })
+  }
+
+  function persistConfigUpdate(
+    update: (config: LocalConfig) => LocalConfig | undefined,
+    preferredSelection?: SearchEngineId,
+    previousSelection?: SearchEngineId,
+  ): boolean {
+    if (!canEditConfig.value) {
+      return false
+    }
+
     configStatus.value = 'saving'
-    void requestUpdate(current => mergeUpdate(current, config => ({
-      ...config,
-      search: {
-        ...config.search,
-        defaultEngine: nextEngine,
-      },
-    }))).then(result => finishUpdate(result, nextEngine, previousSelection))
+    void requestUpdate(current => mergeUpdate(current, update))
+      .then(result => finishUpdate(result, preferredSelection, previousSelection))
+    return true
   }
 
   function mergeUpdate(
     current: unknown,
-    update: (config: LocalConfig) => LocalConfig,
+    update: (config: LocalConfig) => LocalConfig | undefined,
   ): LocalConfigUpdateResult {
     const parsed = parseLocalConfig(current)
 
@@ -151,10 +256,18 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
     const base = parsed.status === 'valid'
       ? parsed.config
       : lastConfig ?? createDefaultLocalConfig(theme.value)
+    const nextConfig = update(base)
+
+    if (!nextConfig) {
+      return {
+        status: 'unchanged',
+        config: base,
+      }
+    }
 
     return {
       status: 'written',
-      config: update(base),
+      config: nextConfig,
     }
   }
 
@@ -216,12 +329,16 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
     const previousDefault = defaultEngine.value
     lastConfig = config
     theme.value = config.appearance.theme
+    customEngines.value = config.search.customEngines
     defaultEngine.value = config.search.defaultEngine
 
-    if (preferredSelection) {
+    if (preferredSelection && isSearchEngineId(preferredSelection, config.search.customEngines)) {
       selectedEngine.value = preferredSelection
     }
-    else if (selectedEngine.value === previousDefault) {
+    else if (
+      selectedEngine.value === previousDefault
+      || !isSearchEngineId(selectedEngine.value, config.search.customEngines)
+    ) {
       selectedEngine.value = config.search.defaultEngine
     }
   }
@@ -242,13 +359,17 @@ export function useLocalConfig(environment: NewTabEnvironment, systemTheme: Them
   }
 
   return {
+    addCustomSearchEngine,
     canEditConfig,
     changeDefaultEngine,
     configIssue,
+    customEngines,
     defaultEngine,
+    deleteCustomSearchEngine,
     selectedEngine,
     theme,
     toggleTheme,
+    updateCustomSearchEngine,
     updateTheme,
   }
 }
