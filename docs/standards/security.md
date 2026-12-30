@@ -32,21 +32,21 @@
 - 安全修复使用 `fix(scope)` 提交并进入 CHANGELOG。
 - CI 必须保持 `pnpm audit:prod` 无高危或严重漏洞。
 
-## 开发工具风险例外
+## 开发工具兼容补丁
 
-截至 2026-12-30，`domutils@3.2.2` 的开发期传递依赖路径存在两项高危拒绝服务通告：
+截至 2026-12-30，`cheerio@1.2.0` 与 `htmlparser2@10.1.0` 仍声明 `domutils@^3`，而安全修复从 `domutils@4.1.0` 开始。受影响的路径仅来自 `web-ext → addons-linter → cheerio` 与 `wxt → linkedom → htmlparser2`，用于本地开发、检查和浏览器启动，不会进入 `.output/chrome-mv3` 扩展产物。
 
-- `GHSA-42h4-gpjh-8xhf`
-- `GHSA-67qx-9g9r-35qr`
+仓库通过以下方式移除已知漏洞：
 
-受影响路径仅来自 `web-ext → addons-linter → cheerio` 与 `wxt → linkedom → htmlparser2`，用于本地开发、检查与浏览器启动，不会进入 `.output/chrome-mv3` 扩展产物。上游当前依赖范围尚未兼容已修复的 `domutils >=4.1.0`；强制 override 会破坏 `web-ext lint`。
+- `pnpm-workspace.yaml` 将受影响的 `domutils` 统一 override 到 `4.1.0`。
+- `patches/domutils@4.1.0.patch` 补回 `css-select@5.2.2` 所需的 `isTag` 兼容导出。
 
 处理要求：
 
-- `pnpm audit:prod` 必须保持零高危或严重漏洞。
-- 不得把开发工具链或 `domutils` 打入扩展客户端产物。
-- 每次 Dependabot 或 WXT/web-ext 升级后重新运行完整审计。
-- 上游发布兼容修复后立即移除该例外；相关风险不得静默忽略。
+- `pnpm audit:prod` 和完整 `pnpm audit` 必须保持无已知漏洞。
+- 不得把开发工具链或其补丁打入扩展客户端产物。
+- 每次 Dependabot 或 WXT/web-ext 升级后重新运行完整审计和 `web-ext lint`。
+- 上游依赖范围兼容 `domutils >=4.1.0` 后，立即移除 override 和兼容补丁。
 
 ## Agent 边界
 
